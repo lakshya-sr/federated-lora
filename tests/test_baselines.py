@@ -10,6 +10,25 @@ from fedlora.simulation import Reply, RunConfig, UpdateBuffer, apply_updates
 
 
 class RoundBaselineTests(unittest.TestCase):
+    def test_padded_factor_mean_preserves_slots_for_wider_clients(self):
+        config = RunConfig(method="fedit-padded")
+        original = fixture.initial_adapter(17, 16)
+        buffer = UpdateBuffer(config, original, 1)
+        wide, narrow = (device_profiles()[index] for index in (0, 4))
+        replies = []
+        for profile, value in ((wide, 1), (narrow, 3)):
+            job = buffer.job(profile, 0)
+            initial = job.initial["projection"]
+            np.testing.assert_array_equal(initial.a, original["projection"].a[:profile.rank])
+            replies.append(Reply(job, {"projection": Factors(
+                np.full_like(initial.a, value), np.full_like(initial.b, value),
+            )}))
+        layer = apply_updates(original, 0, replies, config)["projection"]
+        np.testing.assert_allclose(layer.a[:2], (50 + 9) / 53)
+        np.testing.assert_allclose(layer.b[:, :2], (50 + 9) / 53)
+        np.testing.assert_allclose(layer.a[2:], 50 / 53)
+        np.testing.assert_allclose(layer.b[:, 2:], 50 / 53)
+
     def test_ffa_keeps_shared_a_and_averages_b_in_exact_update_space(self):
         original = fixture.initial_adapter(17, 8)
         config = RunConfig(method="ffa-lora", global_rank=8)

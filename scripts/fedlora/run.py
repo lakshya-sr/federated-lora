@@ -12,7 +12,7 @@ from .simulation import Job, RunConfig, TrainingResult, simulate
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=("fixture", "gpt-neo", "tinystories"), default="fixture")
+    parser.add_argument("--model", choices=("fixture", "gpt-neo", "tinystories", "tinystories-2k"), default="fixture")
     parser.add_argument("--method", choices=(*FEDERATED_METHODS, "central"), default="compact")
     parser.add_argument("--outages", choices=OUTAGE_PATTERNS, default="correlated")
     parser.add_argument("--dropout-rate", type=float, default=0.3)
@@ -44,7 +44,7 @@ def main() -> None:
     )
     if args.method == "central":
         if backend.fit_central is None:
-            parser.error("central requires --model tinystories and prepared Dolly splits")
+            parser.error("central requires a TinyStories model and prepared Dolly splits")
         steps = args.central_steps_per_tick
         if steps is None:
             steps = sum(profile.steps for profile in device_profiles())

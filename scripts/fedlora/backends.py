@@ -20,6 +20,7 @@ class Backend:
     evaluate: Evaluate
     counts: tuple[int, ...] = DEFAULT_EXAMPLE_COUNTS
     fit_central: Callable[[int, int, int], Iterator[dict]] | None = None
+    evaluate_full: Evaluate | None = None
 
 
 @lru_cache(maxsize=4)
@@ -32,15 +33,17 @@ def get_backend(
     eval_max_examples: int = 64,
     learning_rate: float = 0.005,
 ) -> Backend:
-    if dataset_dir and name != "tinystories":
-        raise ValueError("prepared Dolly splits require the tinystories model")
+    if dataset_dir and name not in ("tinystories", "tinystories-2k"):
+        raise ValueError("prepared Dolly splits require a TinyStories model")
+    if name == "tinystories-2k" and not dataset_dir:
+        raise ValueError("the compact TinyStories model requires prepared Dolly splits")
     if name == "fixture":
         return Backend(
             partial(fixture.initial_adapter, seed),
             lambda job: TrainingResult(fixture.train(job, seed)),
             partial(fixture.evaluate, seed=seed),
         )
-    if name in ("gpt-neo", "tinystories"):
+    if name in ("gpt-neo", "tinystories", "tinystories-2k"):
         from .language_model import LanguageModel
 
         if not 16 <= max_length <= 2048 or eval_max_examples < 0:
@@ -52,5 +55,8 @@ def get_backend(
         if data is None:
             return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate)
         counts = tuple(len(split.train) for split in data.clients)
-        return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate, counts, trainer.fit_central)
+        return Backend(
+            trainer.initial_adapter, trainer.train, trainer.evaluate, counts, trainer.fit_central,
+            partial(trainer.evaluate, full_holdout=True),
+        )
     raise ValueError(f"unknown model: {name}")

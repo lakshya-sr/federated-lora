@@ -9,7 +9,10 @@ from time import perf_counter
 import numpy as np
 
 from .adapters import Adapter, Factors, check_adapter, payload_bytes, project, refactor, stack, update_norm
-from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS, flexlora, fresh_adapter, stack_flora
+from .baselines import (
+    FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS, flexlora, fresh_adapter,
+    padded_factor_mean, stack_flora,
+)
 from .influence import CommitMeasurement, adapter_distance
 from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads, precision_metadata
 
@@ -112,6 +115,8 @@ def apply_updates(
             return stack_flora(current if version else None, clients)
         if config.method == "flexlora":
             return flexlora(clients, config.global_rank)
+        if config.method == "fedit-padded":
+            return padded_factor_mean(clients, config.global_rank)
         return {
             name: Factors(
                 factors.a if config.method == "ffa-lora" else sum(weight * adapter[name].a for weight, adapter in clients),
@@ -170,6 +175,12 @@ class UpdateBuffer:
         if self.config.method == "flora":
             initial = fresh_adapter(self.current, profile.rank, self.config.seed, tick, profile.client_id)
             return Job(profile, tick, self.version, initial, "flora", self.current if self.version else None)
+        if self.config.method == "fedit-padded":
+            initial = {
+                name: Factors(factors.a[:profile.rank].copy(), factors.b[:, :profile.rank].copy())
+                for name, factors in self.current.items()
+            }
+            return Job(profile, tick, self.version, initial, self.config.method)
         return Job(profile, tick, self.version, project(self.current, profile.rank), self.config.method)
 
     def has_client(self, client_id: int) -> bool:
@@ -229,6 +240,9 @@ def simulate(
     evaluate_on_commit: bool = True,
     record_policy: bool = False,
     measure: bool = False,
+    checkpoint_each_tick: bool = False,
+    evaluate_full: Evaluate | None = None,
+    time_aggregation: bool = False,
 ) -> Iterator[dict]:
     if profiles is None:
         profiles = device_profiles(fixed_rank=config.fixed_rank)
@@ -279,10 +293,14 @@ def simulate(
         policy_log = {} if record_policy else None
         measurement = CommitMeasurement() if measure else None
         last_tick = tick == config.ticks + max_delay - 1
+        started = perf_counter() if time_aggregation else 0.0
         accepted = buffer.commit(tick, force=last_tick, policy_log=policy_log, measurement=measurement)
+        elapsed = perf_counter() - started if time_aggregation else 0.0
 
-        should_evaluate = bool(accepted) if evaluate_on_commit else last_tick
+        should_evaluate = checkpoint_each_tick or (bool(accepted) if evaluate_on_commit else last_tick)
         metrics = evaluate(buffer.current) if should_evaluate else {}
+        if last_tick and evaluate_full is not None:
+            metrics = {**metrics, "full_holdout": evaluate_full(buffer.current)}
         yield {
             "tick": tick,
             "version": buffer.version,
@@ -294,6 +312,7 @@ def simulate(
             "repeated": repeated,
             **({"update_policy": policy_log} if record_policy else {}),
             **(measurement.record(influence) if measurement is not None and accepted else {}),
+            **({"aggregation_seconds": elapsed} if time_aggregation and not measure and accepted else {}),
             "input_tokens": sum(result.input_tokens for result in trained.values()),
             "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
             **({"frozen_parameter_bytes_by_client": {
@@ -306,6 +325,6 @@ def simulate(
             ),
             **({
                 "adapter_download_bytes": sum(job.download_bytes() for job in jobs.values())
-            } if measure or config.method in ("ffa-lora", "flora", "flexlora") else {}),
+            } if measure or time_aggregation or config.method in ("ffa-lora", "flora", "flexlora") else {}),
             **metrics,
         }

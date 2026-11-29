@@ -1,13 +1,16 @@
-"""CPU PEFT training on the project's two sub-5M language models."""
+"""CPU PEFT training on the project's sub-5M language models."""
 
+import json
 from collections.abc import Callable, Iterator
+from copy import deepcopy
 from dataclasses import dataclass
 from functools import cached_property
 from math import exp
 
 import torch
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
-from transformers import AutoTokenizer, GPTNeoConfig, GPTNeoForCausalLM
+from tokenizers import Tokenizer
+from transformers import AutoTokenizer, GPTNeoConfig, GPTNeoForCausalLM, PreTrainedTokenizerFast
 
 from .adapters import Adapter, Factors
 from .dolly import DollyData
@@ -21,6 +24,26 @@ PRETRAINED_MODEL = "roneneldan/TinyStories-1M"
 MODEL_REVISION = "77f1b168e219585646439073245fe87e56b3023e"
 SEQUENCE_LENGTH = 24
 BATCH_SIZE = 2
+COMPACT_VOCAB = 2048
+COMPACT_MODEL = "tinystories-2k"
+
+
+def _compact_tokenizer(tokenizer: PreTrainedTokenizerFast) -> PreTrainedTokenizerFast:
+    spec = json.loads(tokenizer.backend_tokenizer.to_str())
+    model = spec["model"]
+    vocab = {token: index for token, index in model["vocab"].items() if index < COMPACT_VOCAB}
+    merges = [merge.split(" ") if isinstance(merge, str) else merge for merge in model["merges"]]
+    model["merges"] = [pair for pair in merges if all(token in vocab for token in (*pair, "".join(pair)))]
+    vocab[tokenizer.eos_token] = COMPACT_VOCAB
+    model["vocab"] = vocab
+    for token in spec["added_tokens"]:
+        if token["content"] != tokenizer.eos_token:
+            raise ValueError("unexpected special token in the pinned tokenizer")
+        token["id"] = COMPACT_VOCAB
+    return PreTrainedTokenizerFast(
+        tokenizer_object=Tokenizer.from_str(json.dumps(spec)),
+        eos_token=tokenizer.eos_token, bos_token=tokenizer.eos_token, pad_token=tokenizer.eos_token,
+    )
 
 
 def _check_parameter_limit(model: torch.nn.Module, stored_factors: int = 0) -> None:
@@ -116,7 +139,32 @@ class LanguageModel:
         if self.data is None:
             raise ValueError("Dolly training requires prepared splits")
         tokenizer = AutoTokenizer.from_pretrained(PRETRAINED_MODEL, revision=MODEL_REVISION)
+        if self.name == COMPACT_MODEL:
+            tokenizer = _compact_tokenizer(tokenizer)
         return DollyBatches(self.data, tokenizer, self.max_length)
+
+    @cached_property
+    def _compact_backbone(self) -> GPTNeoForCausalLM:
+        base = GPTNeoForCausalLM.from_pretrained(PRETRAINED_MODEL, revision=MODEL_REVISION)
+        # Keep the pretrained input and output transformer blocks. This model is
+        # a compute-controlled testbed, distinct from the full TinyStories pilot.
+        blocks = base.transformer.h
+        layers = (0, len(blocks) - 1)
+        base.transformer.h = torch.nn.ModuleList(blocks[index] for index in layers)
+        attention = [base.config.attention_layers[index] for index in layers]
+        base.config.num_layers = len(layers)
+        base.config.attention_layers = attention
+        base.config.attention_types = [[attention, 1]]
+        with torch.no_grad():
+            eos = base.get_input_embeddings().weight[base.config.eos_token_id].clone()
+            embedding = base.resize_token_embeddings(COMPACT_VOCAB + 1, mean_resizing=False)
+            embedding.weight[COMPACT_VOCAB].copy_(eos)
+            for index, block in enumerate(base.transformer.h):
+                attention = block.attn.attention
+                attention.layer_id = index
+                attention.bias = attention.bias[:, :, :self.max_length, :self.max_length].contiguous()
+        base.config.bos_token_id = base.config.eos_token_id = base.config.pad_token_id = COMPACT_VOCAB
+        return base
 
     def _build(self, rank: int) -> torch.nn.Module:
         torch.set_num_threads(1)
@@ -124,6 +172,8 @@ class LanguageModel:
             torch.manual_seed(self.seed)
             if self.name == "tinystories":
                 base = GPTNeoForCausalLM.from_pretrained(PRETRAINED_MODEL, revision=MODEL_REVISION)
+            elif self.name == COMPACT_MODEL:
+                base = deepcopy(self._compact_backbone)
             else:
                 base = GPTNeoForCausalLM(
                     GPTNeoConfig(
@@ -224,37 +274,39 @@ class LanguageModel:
         )
         return TrainingResult(_read_adapter(model), frozen_parameter_bytes=frozen_parameter_bytes, **counts)
 
-    def evaluate(self, adapter: Adapter) -> dict[str, float | int]:
+    def evaluate(self, adapter: Adapter, *, full_holdout: bool = False) -> dict[str, float | int]:
         rank = next(iter(adapter.values())).rank
         model = self._build(rank)
         _load_adapter(model, adapter)
-        return self._evaluate_model(model)
+        return self._evaluate_model(model, full_holdout=full_holdout)
 
-    def _evaluate_model(self, model: torch.nn.Module) -> dict[str, float | int]:
+    def _evaluate_model(self, model: torch.nn.Module, *, full_holdout: bool = False) -> dict[str, float | int]:
         model.eval()
         with torch.inference_mode():
             if self.data is None:
                 tokens = self._tokens(99, 10)
                 loss = model(input_ids=tokens, labels=tokens).loss.item()
                 return {"synthetic_loss": loss, "synthetic_perplexity": exp(loss)}
-            metrics = self._dolly_metrics(model, self.data.global_validation, "global")
+            limit = 0 if full_holdout else self.eval_max_examples
+            metrics = self._dolly_metrics(model, self.data.global_validation, "global", limit)
             client_perplexities = []
             for index, split in enumerate(self.data.clients):
                 name = f"client_{index}"
-                client_metrics = self._dolly_metrics(model, split.validation, name)
+                client_metrics = self._dolly_metrics(model, split.validation, name, limit)
                 client_perplexities.append(client_metrics[f"{name}_perplexity"])
                 metrics.update(client_metrics)
             metrics["worst_client_perplexity"] = max(client_perplexities)
             return metrics
 
     def _dolly_metrics(
-        self, model: torch.nn.Module, indices: tuple[int, ...], name: str
+        self, model: torch.nn.Module, indices: tuple[int, ...], name: str, limit: int,
     ) -> dict[str, float | int]:
-        subset = indices[:self.eval_max_examples or None]
+        subset = indices[:limit or None]
+        batch_size = 16 if self.name == COMPACT_MODEL else BATCH_SIZE
         total = 0
         nll = 0.0
-        for offset in range(0, len(subset), BATCH_SIZE):
-            batch = self._dolly_batches.batch(subset[offset:offset + BATCH_SIZE])
+        for offset in range(0, len(subset), batch_size):
+            batch = self._dolly_batches.batch(subset[offset:offset + batch_size])
             tokens = int(batch["labels"][:, 1:].ne(-100).sum())
             nll += model(**batch).loss.item() * tokens
             total += tokens
@@ -266,7 +318,9 @@ class LanguageModel:
             f"{name}_validation_examples": len(subset),
         }
 
-    def fit_central(self, rank: int, ticks: int, steps_per_tick: int) -> Iterator[dict]:
+    def fit_central(
+        self, rank: int, ticks: int, steps_per_tick: int, *, full_holdout: bool = False,
+    ) -> Iterator[dict]:
         if self.data is None:
             raise ValueError("the centralized reference requires a Dolly dataset")
         model = self._build(rank)
@@ -277,4 +331,7 @@ class LanguageModel:
         yield {"tick": -1, "version": 0, **self._evaluate_model(model)}
         for tick in range(ticks):
             counts = self._train_steps(model, optimizer, steps_per_tick, sample)
-            yield {"tick": tick, "version": tick + 1, **counts, **self._evaluate_model(model)}
+            metrics = self._evaluate_model(model)
+            if full_holdout and tick == ticks - 1:
+                metrics["full_holdout"] = self._evaluate_model(model, full_holdout=True)
+            yield {"tick": tick, "version": tick + 1, **counts, **metrics}
