@@ -1,0 +1,73 @@
+"""Operations on effective LoRA weights, represented as B @ A."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+
+@dataclass(frozen=True)
+class Factors:
+    a: NDArray[np.float32]
+    b: NDArray[np.float32]
+
+    @property
+    def rank(self) -> int:
+        return self.a.shape[0]
+
+
+Adapter = dict[str, Factors]
+
+
+def project(adapter: Adapter, rank: int) -> Adapter:
+    """Take a prefix of the server's ordered factors for client warm starts."""
+    return {
+        name: Factors(factors.a[:rank].copy(), factors.b[:, :rank].copy())
+        for name, factors in adapter.items()
+    }
+
+
+def stack(terms: list[tuple[float, Factors]]) -> Factors:
+    return Factors(
+        np.concatenate([factors.a for _, factors in terms], axis=0),
+        np.concatenate([weight * factors.b for weight, factors in terms], axis=1),
+    )
+
+
+def _qr_core(
+    factors: Factors,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    left, left_r = np.linalg.qr(factors.b.astype(np.float64), mode="reduced")
+    right, right_r = np.linalg.qr(factors.a.T.astype(np.float64), mode="reduced")
+    return left, left_r @ right_r.T, right
+
+
+def update_norm(adapter: Adapter) -> float:
+    """Evaluate the Frobenius norm across layers in the reduced QR spaces."""
+    return float(np.sqrt(sum(np.sum(_qr_core(factors)[1] ** 2) for factors in adapter.values())))
+
+
+def refactor(factors: Factors, rank: int, *, compact: bool) -> Factors:
+    if compact:
+        left, core, right = _qr_core(factors)
+        u, singular, vt = np.linalg.svd(core, full_matrices=False)
+        u, vt = left @ u[:, :rank], vt[:rank] @ right.T
+    else:
+        dense = factors.b.astype(np.float64) @ factors.a.astype(np.float64)
+        u, singular, vt = np.linalg.svd(dense, full_matrices=False)
+        u, vt = u[:, :rank], vt[:rank]
+
+    # Keep right singular vectors in A even when singular values are zero.
+    # A nonzero A lets a client train B along those directions.
+    return Factors(vt.astype(np.float32), (u * singular[:rank]).astype(np.float32))
+
+
+def check_adapter(adapter: Adapter, reference: Adapter) -> None:
+    if adapter.keys() != reference.keys():
+        raise ValueError("adapter layers do not match the request")
+    for name, factors in adapter.items():
+        expected = reference[name]
+        if factors.a.shape != expected.a.shape or factors.b.shape != expected.b.shape:
+            raise ValueError(f"unexpected adapter shape for {name}")
+        if not np.isfinite(factors.a).all() or not np.isfinite(factors.b).all():
+            raise ValueError(f"non-finite adapter for {name}")
