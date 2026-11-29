@@ -29,3 +29,6 @@ outages = "correlated"
 dropout-rate = 0.3
 ticks = 8
 seed = 17
+example-cap = 25
+clip-norm = 1.0
+staleness-power = 1.0
