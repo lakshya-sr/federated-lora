@@ -284,6 +284,21 @@ stricter Gini allowance of 0.015 for selection. The 50% stress phase locks
 the selection, tests both 0.5 and 1.0 as controls, and uses a fresh set of
 outage seeds. Its Gini allowance is 0.020.
 
+### Confirm bound 0.75 across fresh dropout schedules
+
+```sh
+python -m fedlora.clip_confirmation --output outputs/clipping-confirmation
+python -m fedlora.clip_confirmation_report outputs/clipping-confirmation
+```
+
+The confirmation locks 0.75 against 0.5 before training. Each Dolly
+split uses two fresh 50% capability-correlated dropout schedules, and
+each schedule runs both bounds. The report applies the 0.020 allowance
+to the mean paired increase in influence Gini and shows the individual
+schedules. It averages the two schedules within each split before
+computing the mean and sample SD across splits. To run the schedules
+in separate workers, pass `--replicate 1` or `--replicate 2`.
+
 ### Reproduce the matched mixed-precision study
 
 ```sh
