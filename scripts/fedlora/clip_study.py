@@ -18,6 +18,7 @@ from .matched_study import SeedStudy, load_reference
 from .policy_report import _policies
 from .policy_study import ablation_configs
 from .profiles import device_profiles
+from .simulation import RunConfig
 from .training_cache import cached_training, training_revision
 
 
@@ -124,11 +125,12 @@ def study_settings(reference: Path, policy: Path, data: Path, prior: Path | None
 
 def _read_run(
     path: Path, matched: dict, seed: int, phase: str, bound: str, sizes: tuple, plan: ClipPlan,
+    *, outage_seed: int | None = None,
 ) -> tuple[dict, list]:
     config = config_for(matched, seed, phase, bound)
     scores = _read_case(
         path, seed, ["compact", "correlated", "native"], matched, sizes, 0.10,
-        config=config, outage_seed=schedule_seed(seed, phase, plan),
+        config=config, outage_seed=schedule_seed(seed, phase, plan) if outage_seed is None else outage_seed,
     )
     measured, trace = _measurements(path)
     return {**scores, **measured, **_policies(path, config, sizes[2])}, trace
@@ -216,6 +218,48 @@ def _record_settings(path: Path, settings: dict) -> None:
         _write_run(path, [settings])
 
 
+@dataclass(frozen=True)
+class MeasuredCase:
+    path: Path
+    config: RunConfig
+    outage_seed: int
+    cache_key: str
+
+
+def run_measured_cases(
+    directory: Path, policy: Path, data: Path, matched: dict, fingerprint: str,
+    cases_by_seed: dict[int, list[MeasuredCase]],
+) -> None:
+    revision = None
+    for seed, cases in cases_by_seed.items():
+        pending = [case for case in cases if not case.path.exists()]
+        if not pending:
+            continue
+        if revision is None:
+            revision = training_revision()
+        backend = get_backend(
+            matched["model"], seed, dataset_dir=str((data / f"dolly-seed{seed}").resolve()),
+            max_length=matched["max_length"], eval_max_examples=matched["eval_examples_per_split"],
+        )
+        with run_path(directory, policy, seed, "tune", REFERENCE).open(encoding="utf-8") as handle:
+            initial_holdout = json.loads(next(handle))["full_holdout"]
+        study = SeedStudy(backend, seed, matched["ticks"], reference_holdout=initial_holdout)
+        profiles = device_profiles(counts=backend.counts)
+        for case in pending:
+            if case.path.exists():
+                continue
+            namespace = f"{fingerprint}:{revision}:{seed}:{case.cache_key}"
+            train_batch = cached_training(backend.train, directory / ".training-cache" / case.path.stem, namespace)
+            started = perf_counter()
+            print(f"Running {case.path.stem}", flush=True)
+            rows = study.run_federated(
+                case.config, profiles, measure=True,
+                train_batch=train_batch, outage_seed=case.outage_seed,
+            )
+            _write_run(case.path, rows)
+            print(f"Completed {case.path.stem} in {perf_counter() - started:.1f}s", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, default=Path("outputs/matched-fp32"))
@@ -240,38 +284,19 @@ def main() -> None:
         bounds = plan.stress_bounds(selection["selected"])
         print(f"Locked clipping bound {selection['selected']} before stress runs", flush=True)
 
-    revision = None
-    for seed in args.only_seeds or seeds:
-        pending = [
-            (bound, path) for bound in bounds
-            if not (path := run_path(args.output, args.policy, seed, args.phase, bound, args.prior)).exists()
-        ]
-        if not pending:
-            continue
-        if revision is None:
-            revision = training_revision()
-        backend = get_backend(
-            matched["model"], seed, dataset_dir=str((args.dataset_root / f"dolly-seed{seed}").resolve()),
-            max_length=matched["max_length"], eval_max_examples=matched["eval_examples_per_split"],
-        )
-        initial_path = run_path(args.output, args.policy, seed, "tune", REFERENCE)
-        with initial_path.open(encoding="utf-8") as handle:
-            initial_holdout = json.loads(next(handle))["full_holdout"]
-        study = SeedStudy(backend, seed, matched["ticks"], reference_holdout=initial_holdout)
-        profiles = device_profiles(counts=backend.counts)
-        for bound, path in pending:
-            if path.exists():
-                continue
-            namespace = f"{settings['reference_sha256']}:{revision}:{seed}:{args.phase}:{bound}"
-            train_batch = cached_training(backend.train, args.output / ".training-cache" / path.stem, namespace)
-            started = perf_counter()
-            print(f"Running {path.stem}", flush=True)
-            rows = study.run_federated(
-                config_for(matched, seed, args.phase, bound), profiles,
-                measure=True, train_batch=train_batch, outage_seed=schedule_seed(seed, args.phase, plan),
+    cases = {
+        seed: [
+            MeasuredCase(
+                run_path(args.output, args.policy, seed, args.phase, bound, args.prior),
+                config_for(matched, seed, args.phase, bound),
+                schedule_seed(seed, args.phase, plan),
+                f"{args.phase}:{bound}",
             )
-            _write_run(path, rows)
-            print(f"Completed {path.stem} in {perf_counter() - started:.1f}s", flush=True)
+            for bound in bounds
+        ]
+        for seed in args.only_seeds or seeds
+    }
+    run_measured_cases(args.output, args.policy, args.dataset_root, matched, settings["reference_sha256"], cases)
 
 
 if __name__ == "__main__":
