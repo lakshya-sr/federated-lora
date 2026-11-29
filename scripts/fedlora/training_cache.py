@@ -3,7 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from hashlib import sha256
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -18,8 +18,12 @@ def training_revision() -> str:
     digest = sha256()
     for name in ("language_model.py", "backends.py", "dolly_batches.py"):
         digest.update(Path(__file__).with_name(name).read_bytes())
-    packages = ("torch", "transformers", "tokenizers", "peft", "bitsandbytes", "numpy")
-    digest.update(json.dumps({name: version(name) for name in packages}, sort_keys=True).encode())
+    packages = {name: version(name) for name in ("torch", "transformers", "tokenizers", "peft", "numpy")}
+    try:
+        packages["bitsandbytes"] = version("bitsandbytes")
+    except PackageNotFoundError:
+        packages["bitsandbytes"] = None
+    digest.update(json.dumps(packages, sort_keys=True).encode())
     return digest.hexdigest()
 
 

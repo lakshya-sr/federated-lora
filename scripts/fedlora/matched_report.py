@@ -10,6 +10,7 @@ from .dropout_report import _stats
 from .matched_study import METHODS, case_config, case_profiles
 from .profiles import lost_uploads
 from .report import METHODS as LABELS
+from .simulation import RunConfig
 
 
 SPLITS = ("global", "client_0", "client_1", "client_2", "client_3", "client_4")
@@ -28,7 +29,10 @@ def _split_sizes(data: Path, seed: int, fingerprint: str) -> tuple[int, tuple[in
     )
 
 
-def _read_case(path: Path, seed: int, case: list[str], settings: dict, sizes, loss_delta: float) -> dict:
+def _read_case(
+    path: Path, seed: int, case: list[str], settings: dict, sizes, loss_delta: float, *,
+    config: RunConfig | None = None, outage_seed: int | None = None,
+) -> dict:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     method, condition, layout = case
     ticks = settings["ticks"]
@@ -36,10 +40,13 @@ def _read_case(path: Path, seed: int, case: list[str], settings: dict, sizes, lo
     profiles = case_profiles(counts, method, layout)
     end = ticks
     if method != "central":
-        config = case_config(seed, ticks, method, condition)
+        config = config if config is not None else case_config(seed, ticks, method, condition)
+        if (config.seed, config.ticks, config.method, config.outages) != (seed, ticks, method, condition):
+            raise ValueError(f"the supplied configuration differs from the case in {path}")
         if not config.synchronous:
             end += max(profile.delay_ticks for profile in profiles)
-        expected_drops = lost_uploads(profiles, ticks, condition, config.dropout_rate, seed)
+        schedule_seed = seed if outage_seed is None else outage_seed
+        expected_drops = lost_uploads(profiles, ticks, config.outages, config.dropout_rate, schedule_seed)
         observed_drops = {(row["tick"], client) for row in rows for client in row.get("dropped", ())}
         if (
             observed_drops != expected_drops or any(row.get("missing") or row.get("invalid") for row in rows)

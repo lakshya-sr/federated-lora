@@ -243,10 +243,12 @@ def simulate(
     checkpoint_each_tick: bool = False,
     evaluate_full: Evaluate | None = None,
     time_aggregation: bool = False,
+    outage_seed: int | None = None,
 ) -> Iterator[dict]:
     if profiles is None:
         profiles = device_profiles(fixed_rank=config.fixed_rank)
-    lost = lost_uploads(profiles, config.ticks, config.outages, config.dropout_rate, config.seed)
+    schedule_seed = config.seed if outage_seed is None else outage_seed
+    lost = lost_uploads(profiles, config.ticks, config.outages, config.dropout_rate, schedule_seed)
     max_delay = 0 if config.synchronous else max(profile.delay_ticks for profile in profiles)
     arrivals: dict[int, list[Reply]] = defaultdict(list)
     buffer = UpdateBuffer(config, initial, config.max_wait)

@@ -84,7 +84,7 @@ class SeedStudy:
 
     def run_federated(
         self, config: RunConfig, profiles: tuple[Profile, ...], *,
-        measure: bool = False, train_batch: TrainBatch | None = None,
+        measure: bool = False, train_batch: TrainBatch | None = None, outage_seed: int | None = None,
     ):
         last_adapter = None
         last_result = None
@@ -101,7 +101,7 @@ class SeedStudy:
             config, self.templates[config.global_rank], train_batch,
             evaluate, profiles=profiles, checkpoint_each_tick=True,
             evaluate_full=self.backend.evaluate_full, time_aggregation=not measure,
-            measure=measure, record_policy=measure,
+            measure=measure, record_policy=measure, outage_seed=outage_seed,
         )
         for row in rows:
             if row["tick"] == -1:
