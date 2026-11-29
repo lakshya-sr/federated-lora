@@ -12,7 +12,7 @@ from .backends import Backend, get_backend
 from .baselines import FIXED_RANK_METHODS
 from .dropout_study import _write_run
 from .profiles import Profile, device_profiles
-from .simulation import RunConfig, simulate
+from .simulation import RunConfig, TrainBatch, simulate
 
 
 MODEL = "tinystories-2k"
@@ -53,16 +53,22 @@ def case_profiles(counts: tuple[int, ...], method: str, layout: str):
 
 
 class SeedStudy:
-    def __init__(self, backend: Backend, seed: int, ticks: int) -> None:
+    def __init__(
+        self, backend: Backend, seed: int, ticks: int, *,
+        reference_holdout: dict[str, float | int] | None = None,
+    ) -> None:
         if backend.evaluate_full is None or backend.fit_central is None:
             raise ValueError("the matched study requires Dolly training and evaluation")
         self.backend = backend
         self.seed = seed
         self.ticks = ticks
+        self.reference_holdout = reference_holdout
         self.templates = {rank: backend.initial_adapter(rank) for rank in (8, 16)}
 
     @cached_property
     def initial_holdout(self):
+        if self.reference_holdout is not None:
+            return self.reference_holdout
         return self.backend.evaluate_full(self.templates[16])
 
     def run(self, method: str, condition: str, layout: str):
@@ -76,7 +82,10 @@ class SeedStudy:
                 row.update(full_holdout=self.initial_holdout, client_ranks=[])
             yield row
 
-    def run_federated(self, config: RunConfig, profiles: tuple[Profile, ...], *, measure: bool = False):
+    def run_federated(
+        self, config: RunConfig, profiles: tuple[Profile, ...], *,
+        measure: bool = False, train_batch: TrainBatch | None = None,
+    ):
         last_adapter = None
         last_result = None
 
@@ -86,9 +95,10 @@ class SeedStudy:
                 last_adapter, last_result = adapter, self.backend.evaluate(adapter)
             return last_result
 
+        if train_batch is None:
+            train_batch = lambda jobs: {job.profile.client_id: self.backend.train(job) for job in jobs}
         rows = simulate(
-            config, self.templates[config.global_rank],
-            lambda jobs: {job.profile.client_id: self.backend.train(job) for job in jobs},
+            config, self.templates[config.global_rank], train_batch,
             evaluate, profiles=profiles, checkpoint_each_tick=True,
             evaluate_full=self.backend.evaluate_full, time_aggregation=not measure,
             measure=measure, record_policy=measure,

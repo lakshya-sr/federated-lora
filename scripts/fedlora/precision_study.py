@@ -11,6 +11,7 @@ from .dropout_study import _write_run
 from .matched_study import CONDITIONS, METHODS, SeedStudy, load_reference
 from .profiles import PRECISION_PROFILES, device_profiles, precision_metadata
 from .simulation import RunConfig
+from .training_cache import cached_training, training_revision
 
 
 BASELINES = tuple(method for method in METHODS if method != "compact")
@@ -67,6 +68,7 @@ def main() -> None:
     else:
         _write_run(manifest, [settings])
 
+    revision = None
     cases = (
         [("compact", condition, precision) for condition in CONDITIONS for precision in PRECISION_PROFILES[1:]]
         if args.suite == "compact" else [(method, "correlated", "mixed") for method in BASELINES]
@@ -79,11 +81,17 @@ def main() -> None:
         ]
         if not pending:
             continue
+        if revision is None:
+            revision = training_revision()
         backend = get_backend(
             matched["model"], seed, dataset_dir=str((args.dataset_root / f"dolly-seed{seed}").resolve()),
             max_length=matched["max_length"], eval_max_examples=matched["eval_examples_per_split"],
         )
-        study = SeedStudy(backend, seed, matched["ticks"])
+        _, initial_method, initial_case, _ = pending[0]
+        initial_path = trace_path(args.reference, seed, initial_case, "fp32", initial_method)
+        with initial_path.open(encoding="utf-8") as handle:
+            initial_holdout = json.loads(next(handle))["full_holdout"]
+        study = SeedStudy(backend, seed, matched["ticks"], reference_holdout=initial_holdout)
         for path, method, condition, precision in pending:
             if path.exists():
                 continue
@@ -91,9 +99,11 @@ def main() -> None:
             profiles = device_profiles(
                 counts=backend.counts, fixed_rank=config.fixed_rank, precision_profile=precision,
             )
+            namespace = f"{fingerprint}:{revision}:{seed}:{method}:{condition}:{precision}"
+            train_batch = cached_training(backend.train, args.output / ".training-cache" / path.stem, namespace)
             started = perf_counter()
             print(f"Running {path.stem}", flush=True)
-            _write_run(path, study.run_federated(config, profiles))
+            _write_run(path, study.run_federated(config, profiles, train_batch=train_batch))
             print(f"Completed {path.stem} in {perf_counter() - started:.1f}s", flush=True)
 
 
