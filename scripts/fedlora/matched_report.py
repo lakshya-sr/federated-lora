@@ -167,12 +167,12 @@ def plot(summary: dict, directory: Path) -> None:
             spread = [p["std"] for p in points]
             x = range(ticks + 1)
             axis.plot(x, y, color=color, label=LABELS[method])
-            axis.fill_between(x, [a - b for a, b in zip(y, spread)], [a + b for a, b in zip(y, spread)],
+            axis.fill_between(x, [max(1, a - b) for a, b in zip(y, spread)], [a + b for a, b in zip(y, spread)],
                               color=color, alpha=0.08)
         central = _mean_curves(cases["central"], ticks + 1, metric)
         axis.plot(range(ticks + 1), [p["mean"] for p in central], "--", color="#365389", label=LABELS["central"])
         axis.set(title=("Global convergence" if col == 0 else "Worst-client convergence"),
-                 ylabel="Perplexity on checkpoint subset", xlabel="Training ticks")
+                 ylabel="Checkpoint perplexity (log scale)", xlabel="Training ticks", yscale="log")
         axis = axes[1, col]
         for index, (method, color) in enumerate(zip(METHODS, palette, strict=True)):
             for condition, offset, marker in (("none", -0.14, "o"), ("correlated", 0.14, "D")):
