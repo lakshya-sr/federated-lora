@@ -11,7 +11,7 @@ from time import perf_counter
 from .backends import Backend, get_backend
 from .baselines import FIXED_RANK_METHODS
 from .dropout_study import _write_run
-from .profiles import device_profiles
+from .profiles import Profile, device_profiles
 from .simulation import RunConfig, simulate
 
 
@@ -67,30 +67,37 @@ class SeedStudy:
 
     def run(self, method: str, condition: str, layout: str):
         profiles = case_profiles(self.backend.counts, method, layout)
-        if method == "central":
-            rows = self.backend.fit_central(8, self.ticks, sum(p.steps for p in profiles), full_holdout=True)
-        else:
-            config = case_config(self.seed, self.ticks, method, condition)
-            last_adapter = None
-            last_result = None
+        if method != "central":
+            yield from self.run_federated(case_config(self.seed, self.ticks, method, condition), profiles)
+            return
+        rows = self.backend.fit_central(8, self.ticks, sum(p.steps for p in profiles), full_holdout=True)
+        for row in rows:
+            if row["tick"] == -1:
+                row.update(full_holdout=self.initial_holdout, client_ranks=[])
+            yield row
 
-            def evaluate(adapter):
-                nonlocal last_adapter, last_result
-                if adapter is not last_adapter:
-                    last_adapter, last_result = adapter, self.backend.evaluate(adapter)
-                return last_result
+    def run_federated(self, config: RunConfig, profiles: tuple[Profile, ...], *, measure: bool = False):
+        last_adapter = None
+        last_result = None
 
-            rows = simulate(
-                config, self.templates[config.global_rank],
-                lambda jobs: {job.profile.client_id: self.backend.train(job) for job in jobs},
-                evaluate, profiles=profiles, checkpoint_each_tick=True,
-                evaluate_full=self.backend.evaluate_full, time_aggregation=True,
-            )
+        def evaluate(adapter):
+            nonlocal last_adapter, last_result
+            if adapter is not last_adapter:
+                last_adapter, last_result = adapter, self.backend.evaluate(adapter)
+            return last_result
+
+        rows = simulate(
+            config, self.templates[config.global_rank],
+            lambda jobs: {job.profile.client_id: self.backend.train(job) for job in jobs},
+            evaluate, profiles=profiles, checkpoint_each_tick=True,
+            evaluate_full=self.backend.evaluate_full, time_aggregation=not measure,
+            measure=measure, record_policy=measure,
+        )
         for row in rows:
             if row["tick"] == -1:
                 row.update(
                     full_holdout=self.initial_holdout,
-                    client_ranks=[p.rank for p in profiles] if method != "central" else [],
+                    client_ranks=[p.rank for p in profiles],
                 )
             yield row
 
