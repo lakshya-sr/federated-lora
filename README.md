@@ -45,6 +45,34 @@ the upstream source checkout only when you need to inspect or change Flower.
 git submodule update --init flower
 ```
 
+### Receive live Flower replies
+
+The default `transport-mode="trace"` replays the seeded outage and delay
+schedule. Use `transport-mode="live"` with compact or dense SVD to keep
+training messages outstanding across model updates. Live mode uses actual
+reply arrivals and timeouts. The five nodes must register at startup.
+
+```sh
+flwr run ./scripts --stream \
+  --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0 init-args-num-cpus=3" \
+  --run-config 'transport-mode="live" ticks=1 live-buffer-wait=0.6 live-reply-delay=4.0 max-staleness=4'
+```
+
+The optional demo delay holds each ClientApp reply after training for its
+profile's delay multiplier times `live-reply-delay` seconds. Set it to zero
+for ordinary live runs. `ticks` sets the attempt budget per node.
+`live-reply-timeout` sets the message TTL and server deadline in seconds.
+Each poll checks whether the buffer has reached `buffer-size` or whether
+`live-buffer-wait` seconds have elapsed after the first buffered reply. A reply
+with a dispatch version more than `max-staleness` versions behind expires.
+The final commit drains any remaining accepted replies.
+
+Live JSON events include dispatch and receipt versions, accepted ages,
+policy weights, and adapter payload bytes. A result with
+`dispatch_version < server_version` arrived after an intervening commit.
+The corresponding commit records its staleness factor. Initial and final
+events include evaluation metrics.
+
 ## Exercise the language-model trainer
 
 ```sh
