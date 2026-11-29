@@ -30,7 +30,7 @@ def _check_parameter_limit(model: torch.nn.Module) -> None:
 
 
 def _read_adapter(model: torch.nn.Module) -> Adapter:
-    state = get_peft_model_state_dict(model)
+    state = get_peft_model_state_dict(model, save_embedding_layers=False)
     suffix = ".lora_A.weight"
     return {
         key.removesuffix(suffix): Factors(
@@ -48,7 +48,7 @@ def _load_adapter(model: torch.nn.Module, adapter: Adapter) -> None:
         for name, pair in adapter.items()
         for factor, value in (("A", pair.a), ("B", pair.b))
     }
-    expected = get_peft_model_state_dict(model)
+    expected = get_peft_model_state_dict(model, save_embedding_layers=False)
     if state.keys() != expected.keys() or any(
         tensor.shape != expected[key].shape for key, tensor in state.items()
     ):

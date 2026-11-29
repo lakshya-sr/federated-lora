@@ -58,5 +58,57 @@ the same synthetic task. Both reject a total parameter count of 5M or more.
 With a local Flower runtime configured to use its preinstalled dependencies,
 select either with a config override such as `--run-config 'model="gpt-neo"'`.
 
-The next study milestone is the seeded Dolly-15k partition and centralized
-reference. The fixture and synthetic-token metrics are integration checks.
+## Run the Dolly-15k comparison
+
+Activate the project environment and install the training extra first. Set
+`HF_HOME` to a writable cache directory if needed. The first TinyStories run
+fetches the pinned checkpoint and tokenizer.
+
+```sh
+export HF_HOME="$PWD/outputs/hf-cache"
+python -m fedlora.dolly --output outputs/dolly-seed17 --seed 17
+mkdir -p outputs/dolly-pilot
+
+for method in central fedit compact; do
+  python -m fedlora.run --model tinystories --method "$method" \
+    --dataset-dir outputs/dolly-seed17 --seed 17 --outages none \
+    --ticks 4 --max-length 64 --eval-max-examples 8 --example-cap 3000 \
+    > "outputs/dolly-pilot/seed17-$method.jsonl"
+done
+```
+
+Pass `--source /path/to/databricks-dolly-15k.jsonl` to prepare an existing
+dataset download. Preparation keeps one row per instruction and context,
+reserves a category-stratified global holdout, and allocates the remaining
+rows to clients with both size quotas and Dirichlet category preferences.
+The output directory contains the JSONL file and its checksummed split manifest.
+Repeat both commands with different split and run seeds for a multi-seed study.
+
+Generate mean and sample standard deviation across completed runs with the
+report extra installed. The report uses model update versions shared by every
+requested seed within each method.
+
+```sh
+python -m pip install -e './scripts[report]'
+python -m fedlora.report outputs/dolly-pilot --seeds 17 23 41
+```
+
+The centralized reference pools the five training partitions and uses rank 8
+and 19 optimizer steps per tick by default. The FedIT-style reference also uses
+rank 8. Compact SVD uses a rank-16 server adapter and heterogeneous client ranks.
+All methods minimize response-token loss and evaluate the same held-out
+examples per split. Each JSONL row logs the input and supervised tokens computed
+on that tick, when training occurred. Evaluation rows report global,
+per-client, and worst-client perplexity. The example command samples eight
+held-out examples per split for a pilot. Use `--eval-max-examples 0` for
+full holdout evaluation.
+
+For the Flower run, launch the local runtime with the training dependencies
+already installed and an absolute dataset directory visible to all five workers.
+
+```sh
+export FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
+flwr run ./scripts --stream \
+  --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0" \
+  --run-config "model=\"tinystories\" dataset-dir=\"$PWD/outputs/dolly-seed17\" ticks=4 max-length=64 eval-max-examples=8 example-cap=3000 outages=\"none\""
+```
