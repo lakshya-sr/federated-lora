@@ -97,14 +97,16 @@ The default `fp32` profile uses FP32 throughout. With `fp16`, all five
 clients store frozen base weights in FP16. With `mixed`, clients 0–2 use
 FP16 and clients 3–4 use bitsandbytes NF4 for their frozen linear weights.
 The NF4 clients keep embeddings, the tied language-model head, biases,
-and normalization parameters in FP16. LoRA factors, aggregation, and server
-evaluation stay in FP32. [bitsandbytes NF4 documentation](https://huggingface.co/docs/bitsandbytes/en/reference/nn/linear4bit)
+and normalization parameters in FP16. LoRA factors and server evaluation
+stay in FP32. The server uses the same aggregation numerics for every
+profile. [bitsandbytes NF4 documentation](https://huggingface.co/docs/bitsandbytes/en/reference/nn/linear4bit)
 
 For Flower, pass `--run-config 'model="gpt-neo" precision-profile="mixed"'`
 to the five-node command. The initial record lists each client's precision.
 Low-precision training rows show frozen parameter bytes by client. The byte
 counts cover stored parameter tensors and exclude quantization metadata,
-activations, optimizer state, and runtime overhead.
+activations, optimizer state, and runtime overhead. Each job loads the base
+checkpoint before applying the client's precision profile.
 
 ## Run the Dolly-15k comparison
 
