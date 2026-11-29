@@ -204,6 +204,28 @@ weight shares. These weight shares describe the aggregation coefficients;
 leave-one-out influence requires evaluating how each omission changes the
 global adapter.
 
+## Run the dropout rate sweep
+
+```sh
+python -m fedlora.dropout_study --sweep --output outputs/dropout-sweep
+python -m fedlora.dropout_sweep_report outputs/dropout-sweep
+```
+
+The sweep pairs each seed's zero-dropout run with random, bursty, and
+capability-correlated upload loss at 10%, 30%, and 50%. At four ticks with
+five clients, the three rates drop 2, 6, and 10 uploads respectively. Bursty
+loss samples consecutive ticks for one client at a time, up to three per
+burst. The report includes paired perplexity changes, per-client upload
+loss and acceptance, and uploaded adapter bytes. The default validation uses
+eight held-out examples per split, so the plotted changes describe a short
+pilot.
+
+To reuse matching runs, pass `--reuse outputs/dropout-pilot`. The runner checks
+the run configuration, evaluation settings, split manifest checksum, and
+observed dropout schedule. For independent workers, specify disjoint
+`--seeds` and separate output directories. Use one `--reuse` per worker output
+to assemble the complete study.
+
 ## Measure client influence and system cost
 
 ```sh

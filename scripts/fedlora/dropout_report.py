@@ -28,6 +28,19 @@ def _mean_by_client(runs: list[dict], field: str) -> list[float]:
     return [mean(values) for values in zip(*(run[field] for run in runs), strict=True)]
 
 
+def paired_perplexity(compared: dict, reference: dict) -> dict:
+    results = {}
+    for metric in METRICS:
+        bases = {seed: run["final"][metric] for seed, run in reference.items()}
+        differences = {seed: compared[seed]["final"][metric] - base for seed, base in bases.items()}
+        results[metric] = {
+            "difference": _stats(list(differences.values())),
+            "percent_difference": _stats([100 * differences[seed] / base for seed, base in bases.items()]),
+            "per_seed": differences,
+        }
+    return results
+
+
 def _read_run(path: Path, config: dict) -> dict:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     profiles = device_profiles()
@@ -63,6 +76,7 @@ def _read_run(path: Path, config: dict) -> dict:
     return {
         "updates": rows[-1]["version"],
         "accepted": sum(accepted_by_client),
+        "adapter_upload_bytes": sum(row["adapter_upload_bytes"] for row in rows[1:]),
         "stale": stale,
         "clipped": clipped,
         "dropped_by_client": dropped_by_client,
@@ -70,6 +84,7 @@ def _read_run(path: Path, config: dict) -> dict:
         "effective_weight_share": [weight / weight_sum if weight_sum else 0.0 for weight in weight_by_client],
         "initial": {metric: rows[0][metric] for metric in METRICS},
         "final": {metric: rows[-1][metric] for metric in METRICS},
+        "per_client_perplexity": [rows[-1][f"client_{profile.client_id}_perplexity"] for profile in profiles],
         "supervised_tokens": sum(row.get("supervised_tokens", 0) for row in rows),
     }
 
@@ -98,20 +113,10 @@ def summarize(directory: Path) -> dict:
             "mean_effective_weight_share": _mean_by_client(values, "effective_weight_share"),
             "per_seed": entries,
         }
-    paired = {}
-    for name, (compared, reference) in COMPARISONS.items():
-        paired[name] = {}
-        for metric in METRICS:
-            left = [runs[compared][seed]["final"][metric] for seed in seeds]
-            right = [runs[reference][seed]["final"][metric] for seed in seeds]
-            differences = [a - b for a, b in zip(left, right, strict=True)]
-            paired[name][metric] = {
-                "difference": _stats(differences),
-                "percent_difference": _stats([
-                    100 * difference / base for difference, base in zip(differences, right, strict=True)
-                ]),
-                "per_seed": dict(zip(seeds, differences, strict=True)),
-            }
+    paired = {
+        name: paired_perplexity(runs[compared], runs[reference])
+        for name, (compared, reference) in COMPARISONS.items()
+    }
     return {"settings": settings, "conditions": summary, "paired": paired}
 
 
