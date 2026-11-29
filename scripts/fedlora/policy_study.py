@@ -3,13 +3,12 @@
 import argparse
 import json
 from dataclasses import asdict, replace
-from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 
 from .backends import get_backend
 from .dropout_study import _write_run
-from .matched_study import SeedStudy, case_profiles, study_settings
+from .matched_study import SeedStudy, case_profiles, load_reference
 from .simulation import RunConfig
 
 
@@ -19,17 +18,6 @@ ARMS = {
     "no-clip": {"clip_norm": 0.0},
     "no-discount": {"staleness_power": 0.0},
 }
-
-
-def load_reference(reference: Path, data: Path) -> tuple[dict, str]:
-    raw = (reference / "study.json").read_bytes()
-    settings = json.loads(raw)
-    expected = study_settings(
-        data, settings["seeds"], settings["ticks"], settings["max_length"], settings["eval_examples_per_split"],
-    )
-    if settings != expected:
-        raise ValueError("the reference study settings or split manifests differ")
-    return settings, sha256(raw).hexdigest()
 
 
 def ablation_configs(reference: dict, seed: int) -> dict[str, RunConfig]:

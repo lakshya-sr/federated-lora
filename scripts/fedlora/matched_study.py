@@ -122,6 +122,17 @@ def study_settings(data: Path, seeds: list[int], ticks: int, max_length: int, ev
     }
 
 
+def load_reference(reference: Path, data: Path) -> tuple[dict, str]:
+    raw = (reference / "study.json").read_bytes()
+    settings = json.loads(raw)
+    expected = study_settings(
+        data, settings["seeds"], settings["ticks"], settings["max_length"], settings["eval_examples_per_split"],
+    )
+    if settings != expected:
+        raise ValueError("the reference study settings or split manifests differ")
+    return settings, sha256(raw).hexdigest()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-root", type=Path, default=Path("outputs"))

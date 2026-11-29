@@ -10,7 +10,8 @@ from statistics import mean
 from .dropout_report import _stats, paired_perplexity
 from .influence_report import _measurements
 from .matched_report import _read_case, _split_sizes
-from .policy_study import ARMS, ablation_configs, load_reference
+from .matched_study import load_reference
+from .policy_study import ARMS, ablation_configs
 from .simulation import RunConfig
 
 
