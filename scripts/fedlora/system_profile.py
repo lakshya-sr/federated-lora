@@ -54,6 +54,7 @@ def _isolated(task, *args):
 
 def _profile_client(
     dataset: str, seed: int, client: int, length: int, precision_profile: str, model: str,
+    training_repeats: int = 1,
 ) -> tuple[Adapter, Reply, dict]:
     started = perf_counter()
     backend = get_backend(model, seed, dataset_dir=dataset, max_length=length)
@@ -62,15 +63,26 @@ def _profile_client(
     initial = backend.initial_adapter(16)
     job = Job(profile, 0, 0, project(initial, profile.rank))
     ready = perf_counter()
-    trained = backend.train(job)
-    elapsed = perf_counter() - ready
-    job.validate(trained.adapter)
+    samples = []
+    before_training = _peak_rss_bytes()
+    expected_workload = None
+    for _ in range(training_repeats):
+        started_training = perf_counter()
+        trained = backend.train(job)
+        samples.append(perf_counter() - started_training)
+        job.validate(trained.adapter)
+        workload = (trained.input_tokens, trained.supervised_tokens, trained.frozen_parameter_bytes)
+        if expected_workload is not None and workload != expected_workload:
+            raise ValueError("repeated training job used a different workload")
+        expected_workload = workload
     return initial, Reply(job, trained.adapter), {
         "client": client, "rank": profile.rank, "steps": profile.steps,
         "precision": profile.precision,
         "frozen_parameter_bytes": trained.frozen_parameter_bytes,
         "training_examples": profile.examples,
-        "setup_seconds": ready - started, "training_seconds": elapsed,
+        "setup_seconds": ready - started, "training_seconds": median(samples),
+        "training_samples_seconds": samples,
+        "peak_rss_before_training_bytes": before_training,
         "peak_process_rss_bytes": _peak_rss_bytes(),
         "input_tokens": trained.input_tokens, "supervised_tokens": trained.supervised_tokens,
         "adapter_download_bytes": job.download_bytes(), "adapter_upload_bytes": job.upload_bytes(trained.adapter),
