@@ -8,6 +8,7 @@ from fedlora import fixture
 from fedlora.dropout_report import summarize
 from fedlora.dropout_study import _reuse_run, study_configs, sweep_configs
 from fedlora.dropout_sweep_report import summarize as summarize_sweep
+from fedlora.policy_report import _policies
 from fedlora.profiles import device_profiles, lost_uploads
 from fedlora.simulation import TrainingResult, simulate
 
@@ -22,6 +23,31 @@ def evaluate_fixture(adapter, seed):
 
 
 class DropoutStudyTests(unittest.TestCase):
+    def test_policy_validator_rejects_weights_that_disagree_with_the_config(self):
+        seed = 17
+        config = study_configs(seed, ticks=4, cap=20, clip=0.01)["correlated"]
+        profiles = device_profiles()
+
+        def train_batch(jobs):
+            return {job.profile.client_id: TrainingResult(fixture.train(job, seed)) for job in jobs}
+
+        rows = list(simulate(
+            config, fixture.initial_adapter(seed, 16), train_batch,
+            lambda adapter: evaluate_fixture(adapter, seed),
+            profiles=profiles, record_policy=True,
+        ))
+        counts = tuple(profile.examples for profile in profiles)
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "run.jsonl"
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            self.assertGreater(_policies(path, config, counts)["clipped"], 0)
+
+            commit = next(row for row in rows if row.get("update_policy"))
+            next(iter(commit["update_policy"].values()))["effective_weight"] *= 2
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "logged policy weights disagree"):
+                _policies(path, config, counts)
+
     def test_sweep_matches_loss_budgets_and_starts_bursts_contiguously(self):
         profiles = device_profiles()
         for seed in (17, 23, 41):

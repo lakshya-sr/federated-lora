@@ -265,6 +265,8 @@ def write_results(summary: dict, directory: Path) -> None:
                   "", "[Comparison chart](comparison.png) · [Rank-spread chart](rank-spread.png) · [Metrics](summary.json)", ""])
     if (directory / "system-profile.json").is_file():
         lines.extend(["[Client and server cost profile](system-profile.json)", ""])
+    if (directory / "../policy-ablation/results.md").is_file():
+        lines.extend(["[Full-holdout server policy ablations](../policy-ablation/results.md)", ""])
     earlier_studies = (
         ("Dropout rates and patterns", "../dropout-sweep/summary.json"),
         ("Server policy ablations", "../dropout-pilot/summary.json"),

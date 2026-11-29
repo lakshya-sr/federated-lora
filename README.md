@@ -239,6 +239,20 @@ python -m fedlora.system_profile --model tinystories-2k --max-length 48 \
   --dataset-dir outputs/dolly-seed17 --output outputs/matched-fp32/system-profile.json
 ```
 
+### Reproduce the full-holdout server ablations
+
+```sh
+python -m fedlora.policy_study --output outputs/policy-ablation
+python -m fedlora.policy_report outputs/policy-ablation
+```
+
+These commands use the completed matched study as the reference. For each
+seed, they rerun compact SVD under 30% capability-correlated dropout and
+disable capping, clipping, and staleness discounting one at a time. The
+report verifies the reference holdout scores, per-tick training token
+counts, accepted and dropped uploads, and logged policy coefficients.
+It reports full-holdout perplexity and cumulative leave-one-out influence.
+
 ## Run the five-node demo
 
 ```sh
