@@ -43,13 +43,20 @@ def lost_uploads(
     slots = [(tick, profile.client_id) for tick in range(ticks) for profile in profiles]
     count = round(len(slots) * rate)
     if pattern == "bursty":
-        bursts = [
-            [(tick, profile.client_id) for tick in range(start, min(start + 3, ticks))]
-            for profile in profiles
-            for start in range(0, ticks, 3)
-        ]
-        shuffled = [slot for index in rng.permutation(len(bursts)) for slot in bursts[index]]
-        return set(shuffled[:count])
+        lost = set()
+        while len(lost) < count:
+            remaining = count - len(lost)
+            for length in range(min(3, ticks, remaining), 0, -1):
+                bursts = [
+                    [(tick, profile.client_id) for tick in range(start, start + length)]
+                    for profile in profiles
+                    for start in range(ticks - length + 1)
+                ]
+                available = [burst for burst in bursts if lost.isdisjoint(burst)]
+                if available:
+                    lost.update(available[rng.integers(len(available))])
+                    break
+        return lost
 
     probability = None
     if pattern == "correlated":

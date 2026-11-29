@@ -6,11 +6,26 @@ from tempfile import TemporaryDirectory
 
 from fedlora import fixture
 from fedlora.dropout_report import summarize
-from fedlora.dropout_study import study_configs
+from fedlora.dropout_study import study_configs, sweep_configs
+from fedlora.profiles import device_profiles, lost_uploads
 from fedlora.simulation import TrainingResult, simulate
 
 
 class DropoutStudyTests(unittest.TestCase):
+    def test_sweep_matches_loss_budgets_and_starts_bursts_contiguously(self):
+        profiles = device_profiles()
+        for seed in (17, 23, 41):
+            configs = sweep_configs(seed, ticks=4, cap=20, clip=0.01)
+            self.assertEqual(len(configs), 10)
+            for name, config in configs.items():
+                with self.subTest(seed=seed, condition=name):
+                    lost = lost_uploads(profiles, 4, config.outages, config.dropout_rate, seed)
+                    self.assertEqual(len(lost), round(20 * config.dropout_rate))
+                    if name == "bursty-10":
+                        (first, first_client), (second, second_client) = sorted(lost)
+                        self.assertEqual(first_client, second_client)
+                        self.assertEqual(second, first + 1)
+
     def test_paired_ablations_reuse_uploads_and_record_policy_effects(self):
         seed = 17
         configs = study_configs(seed, ticks=4, cap=20, clip=0.01)

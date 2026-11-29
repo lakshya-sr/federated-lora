@@ -20,6 +20,12 @@ CONDITIONS = {
     "no-clip": "Clipping off",
     "no-discount": "Staleness discount off",
 }
+SWEEP_RATES = (10, 30, 50)
+SWEEP_PATTERNS = ("random", "bursty", "correlated")
+
+
+def sweep_condition(pattern: str, rate: int) -> str:
+    return pattern if rate == 30 else f"{pattern}-{rate}"
 
 
 def study_configs(seed: int, ticks: int, cap: int, clip: float) -> dict[str, RunConfig]:
@@ -37,6 +43,18 @@ def study_configs(seed: int, ticks: int, cap: int, clip: float) -> dict[str, Run
     }
 
 
+def sweep_configs(seed: int, ticks: int, cap: int, clip: float) -> dict[str, RunConfig]:
+    zero = study_configs(seed, ticks, cap, clip)["zero"]
+    return {
+        "zero": zero,
+        **{
+            sweep_condition(pattern, rate): replace(zero, outages=pattern, dropout_rate=rate / 100)
+            for rate in SWEEP_RATES
+            for pattern in SWEEP_PATTERNS
+        },
+    }
+
+
 def _write_run(path: Path, rows) -> None:
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
         temporary = Path(handle.name)
@@ -49,6 +67,28 @@ def _write_run(path: Path, rows) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _reuse_run(source: Path, path: Path, settings: dict, previous: dict, seed: int, name: str) -> bool:
+    shared_fields = ("model", "max_length", "eval_max_examples", "evaluate_on_commit", "measure")
+    if any(settings.get(key) != previous.get(key) for key in shared_fields):
+        return False
+    seed_key = str(seed)
+    config = settings["runs"][seed_key][name]
+    if previous["runs"].get(seed_key, {}).get(name) != config:
+        return False
+    if settings["split_manifest_sha256"][seed_key] != previous["split_manifest_sha256"].get(seed_key):
+        return False
+    if config["outages"] == "bursty" and settings.get("burst_schedule") != previous.get("burst_schedule"):
+        return False
+    if not source.is_file():
+        return False
+
+    from .dropout_report import _read_run
+
+    _read_run(source, config)
+    _write_run(path, (json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()))
+    return True
+
+
 def run_study(
     data: Path,
     output: Path,
@@ -59,12 +99,18 @@ def run_study(
     cap: int,
     clip: float,
     *,
-    conditions: tuple[str, ...] = tuple(CONDITIONS),
+    conditions: tuple[str, ...] | None = None,
     measure: bool = False,
+    sweep: bool = False,
+    reuse: tuple[Path, ...] = (),
 ) -> None:
     directories = {seed: (data / f"dolly-seed{seed}").resolve() for seed in seeds}
+    build_configs = sweep_configs if sweep else study_configs
     configs = {
-        seed: {name: config for name, config in study_configs(seed, ticks, cap, clip).items() if name in conditions}
+        seed: {
+            name: config for name, config in build_configs(seed, ticks, cap, clip).items()
+            if conditions is None or name in conditions
+        }
         for seed in seeds
     }
     settings = {
@@ -73,6 +119,7 @@ def run_study(
         "eval_max_examples": eval_max_examples,
         "evaluate_on_commit": False,
         **({"measure": True} if measure else {}),
+        **({"burst_schedule": "contiguous-up-to-three"} if sweep else {}),
         "seeds": seeds,
         "split_manifest_sha256": {
             str(seed): sha256((directory / "splits.json").read_bytes()).hexdigest()
@@ -91,11 +138,22 @@ def run_study(
     else:
         settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
+    sources = [
+        (directory, json.loads((directory / "study.json").read_text(encoding="utf-8")))
+        for directory in reuse
+    ]
     for seed, group in configs.items():
         pending = {
             name: config for name, config in group.items()
             if not (output / f"seed{seed}-{name}.jsonl").exists()
         }
+        for name in list(pending):
+            filename = f"seed{seed}-{name}.jsonl"
+            for directory, previous in sources:
+                if _reuse_run(directory / filename, output / filename, settings, previous, seed, name):
+                    del pending[name]
+                    print(f"Reused seed {seed}, {name} from {directory}", flush=True)
+                    break
         if not pending:
             continue
         backend = get_backend(
@@ -132,19 +190,23 @@ def main() -> None:
     parser.add_argument("--eval-max-examples", type=int, default=8, help="per split, or zero for all")
     parser.add_argument("--example-cap", type=int, default=3000)
     parser.add_argument("--clip-norm", type=float, default=0.5)
-    parser.add_argument("--conditions", nargs="+", choices=tuple(CONDITIONS), default=tuple(CONDITIONS))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--conditions", nargs="+", choices=tuple(CONDITIONS))
+    modes.add_argument("--sweep", action="store_true", help="compare all three outage patterns and rates")
+    parser.add_argument("--reuse", type=Path, action="append", default=[], help="reuse matching runs from this study")
     parser.add_argument("--measure", action="store_true", help="record influence, timing and download bytes")
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or any(seed < 0 for seed in args.seeds):
         parser.error("--seeds must contain distinct non-negative values")
-    if len(set(args.conditions)) != len(args.conditions):
+    if args.conditions and len(set(args.conditions)) != len(args.conditions):
         parser.error("--conditions must contain distinct conditions")
     if args.example_cap < 1 or args.clip_norm <= 0:
         parser.error("the reference condition requires an enabled example cap and clipping bound")
     run_study(
         args.dataset_root, args.output, args.seeds, args.ticks, args.max_length,
         args.eval_max_examples, args.example_cap, args.clip_norm,
-        conditions=tuple(args.conditions), measure=args.measure,
+        conditions=tuple(args.conditions) if args.conditions else None, measure=args.measure,
+        sweep=args.sweep, reuse=tuple(args.reuse),
     )
 
 
