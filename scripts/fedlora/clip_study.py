@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from math import isclose
 from pathlib import Path
@@ -22,7 +22,6 @@ from .training_cache import cached_training, training_revision
 
 
 REFERENCE = "0.5"
-BOUNDS = {REFERENCE: 0.5, "1.0": 1.0, "2.0": 2.0, "off": 0.0}
 NEW_BOUNDS = ("1.0", "2.0")
 METRICS = ("global_perplexity", "worst_client_perplexity", "client_4_perplexity")
 MAX_GINI_INCREASE = 0.02
@@ -30,24 +29,57 @@ STRESS_RATE = 0.50
 STRESS_SEED_OFFSET = 10_000
 
 
-def run_path(directory: Path, policy: Path, seed: int, phase: str, bound: str) -> Path:
+def bound_value(bound: str) -> float:
+    return 0.0 if bound == "off" else float(bound)
+
+
+@dataclass(frozen=True)
+class ClipPlan:
+    new_bounds: tuple[str, ...]
+    reused_bounds: tuple[str, ...]
+    tuning_allowance: float
+    stress_seed_offset: int
+    stress_controls: tuple[str, ...]
+
+    @property
+    def tuning_bounds(self) -> tuple[str, ...]:
+        return tuple(sorted(
+            (REFERENCE, *self.new_bounds, *self.reused_bounds),
+            key=lambda bound: float("inf") if bound == "off" else bound_value(bound),
+        ))
+
+    def stress_bounds(self, selected: str) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((*self.stress_controls, selected)))
+
+
+ORIGINAL = ClipPlan(NEW_BOUNDS, ("off",), MAX_GINI_INCREASE, STRESS_SEED_OFFSET, (REFERENCE,))
+REFINEMENT = ClipPlan(("0.75", "0.875"), ("1.0",), 0.015, 20_000, (REFERENCE, "1.0"))
+
+
+def plan_for(prior: Path | None) -> ClipPlan:
+    return ORIGINAL if prior is None else REFINEMENT
+
+
+def run_path(directory: Path, policy: Path, seed: int, phase: str, bound: str, prior: Path | None = None) -> Path:
     endpoints = {REFERENCE: "reference", "off": "no-clip"}
     if phase == "tune" and bound in endpoints:
         return policy / f"seed{seed}-{endpoints[bound]}.jsonl"
+    if phase == "tune" and bound == "1.0" and prior is not None:
+        return prior / f"seed{seed}-tune-clip-{bound}.jsonl"
     return directory / f"seed{seed}-{phase}-clip-{bound}.jsonl"
 
 
 def config_for(matched: dict, seed: int, phase: str, bound: str):
     base = ablation_configs(matched, seed)["reference"]
     rate = base.dropout_rate if phase == "tune" else STRESS_RATE
-    return replace(base, clip_norm=BOUNDS[bound], dropout_rate=rate)
+    return replace(base, clip_norm=bound_value(bound), dropout_rate=rate)
 
 
-def schedule_seed(seed: int, phase: str) -> int:
-    return seed if phase == "tune" else seed + STRESS_SEED_OFFSET
+def schedule_seed(seed: int, phase: str, plan: ClipPlan = ORIGINAL) -> int:
+    return seed if phase == "tune" else seed + plan.stress_seed_offset
 
 
-def study_settings(reference: Path, policy: Path, data: Path) -> tuple[dict, dict]:
+def study_settings(reference: Path, policy: Path, data: Path, prior: Path | None = None) -> tuple[dict, dict]:
     matched, fingerprint = load_reference(reference, data)
     raw = (policy / "study.json").read_bytes()
     policy_settings = json.loads(raw)
@@ -58,30 +90,45 @@ def study_settings(reference: Path, policy: Path, data: Path) -> tuple[dict, dic
     }
     if policy_settings != {"reference_sha256": fingerprint, "seeds": seeds, "runs": expected}:
         raise ValueError("the policy study does not match the FP32 benchmark")
-    return {
-        "reference_sha256": fingerprint,
-        "policy_sha256": sha256(raw).hexdigest(),
-        "seeds": seeds,
-        "bounds": BOUNDS,
-        "tuning_candidates": [REFERENCE, *NEW_BOUNDS],
-        "max_gini_increase": MAX_GINI_INCREASE,
-        "stress_rate": STRESS_RATE,
-        "stress_seed_offset": STRESS_SEED_OFFSET,
-        "endpoint_sha256": {
-            str(seed): {
-                bound: sha256(run_path(policy, policy, seed, "tune", bound).read_bytes()).hexdigest()
-                for bound in (REFERENCE, "off")
-            }
-            for seed in seeds
-        },
-    }, matched
+    def manifest(plan: ClipPlan, source: Path | None) -> dict:
+        return {
+            "reference_sha256": fingerprint,
+            "policy_sha256": sha256(raw).hexdigest(),
+            "seeds": seeds,
+            "bounds": {bound: bound_value(bound) for bound in plan.tuning_bounds},
+            "tuning_candidates": [REFERENCE, *plan.new_bounds],
+            "max_gini_increase": plan.tuning_allowance,
+            "stress_rate": STRESS_RATE,
+            "stress_seed_offset": plan.stress_seed_offset,
+            "endpoint_sha256": {
+                str(seed): {
+                    bound: sha256(run_path(policy, policy, seed, "tune", bound, source).read_bytes()).hexdigest()
+                    for bound in (REFERENCE, *plan.reused_bounds)
+                }
+                for seed in seeds
+            },
+        }
+
+    settings = manifest(plan_for(prior), prior)
+    if prior is not None:
+        prior_raw = (prior / "study.json").read_bytes()
+        if json.loads(prior_raw) != manifest(ORIGINAL, None):
+            raise ValueError("the prior clipping study does not match the original settings")
+        settings.update(
+            prior_sha256=sha256(prior_raw).hexdigest(),
+            stress_max_gini_increase=MAX_GINI_INCREASE,
+            stress_controls=list(REFINEMENT.stress_controls),
+        )
+    return settings, matched
 
 
-def _read_run(path: Path, matched: dict, seed: int, phase: str, bound: str, sizes: tuple) -> tuple[dict, list]:
+def _read_run(
+    path: Path, matched: dict, seed: int, phase: str, bound: str, sizes: tuple, plan: ClipPlan,
+) -> tuple[dict, list]:
     config = config_for(matched, seed, phase, bound)
     scores = _read_case(
         path, seed, ["compact", "correlated", "native"], matched, sizes, 0.10,
-        config=config, outage_seed=schedule_seed(seed, phase),
+        config=config, outage_seed=schedule_seed(seed, phase, plan),
     )
     measured, trace = _measurements(path)
     return {**scores, **measured, **_policies(path, config, sizes[2])}, trace
@@ -89,19 +136,23 @@ def _read_run(path: Path, matched: dict, seed: int, phase: str, bound: str, size
 
 def summarize_phase(
     directory: Path, policy: Path, data: Path, matched: dict, phase: str, bounds: tuple[str, ...],
+    prior: Path | None = None,
 ) -> dict:
+    plan = plan_for(prior)
     runs = {bound: {} for bound in bounds}
     for seed in matched["seeds"]:
         sizes = _split_sizes(data, seed, matched["split_manifest_sha256"][str(seed)])
-        baseline, tune_trace = _read_run(run_path(directory, policy, seed, "tune", REFERENCE),
-                                        matched, seed, "tune", REFERENCE, sizes)
+        baseline, tune_trace = _read_run(
+            run_path(directory, policy, seed, "tune", REFERENCE, prior),
+            matched, seed, "tune", REFERENCE, sizes, plan,
+        )
         base_trace = tune_trace if phase == "tune" else None
         for bound in bounds:
             if phase == "tune" and bound == REFERENCE:
                 runs[bound][seed] = baseline
                 continue
-            path = run_path(directory, policy, seed, phase, bound)
-            result, trace = _read_run(path, matched, seed, phase, bound, sizes)
+            path = run_path(directory, policy, seed, phase, bound, prior)
+            result, trace = _read_run(path, matched, seed, phase, bound, sizes, plan)
             if base_trace is None:
                 base_trace = trace
             if (
@@ -128,24 +179,29 @@ def summarize_phase(
     return conditions
 
 
-def choose_bound(conditions: dict, allowance: float = MAX_GINI_INCREASE) -> str:
+def choose_bound(
+    conditions: dict, allowance: float = MAX_GINI_INCREASE, candidates: tuple[str, ...] = (REFERENCE, *NEW_BOUNDS),
+) -> str:
     baseline_gini = conditions[REFERENCE]["gini"]["mean"]
     eligible = [
-        bound for bound in (REFERENCE, *NEW_BOUNDS)
+        bound for bound in candidates
         if conditions[bound]["gini"]["mean"] <= baseline_gini + allowance
     ]
-    return min(eligible, key=lambda bound: (conditions[bound]["final"]["worst_client_perplexity"]["mean"], BOUNDS[bound]))
+    return min(eligible, key=lambda bound: (
+        conditions[bound]["final"]["worst_client_perplexity"]["mean"], bound_value(bound),
+    ))
 
 
-def locked_selection(directory: Path, policy: Path, data: Path, matched: dict) -> dict:
-    tune = summarize_phase(directory, policy, data, matched, "tune", tuple(BOUNDS))
+def locked_selection(directory: Path, policy: Path, data: Path, matched: dict, prior: Path | None = None) -> dict:
+    plan = plan_for(prior)
+    tune = summarize_phase(directory, policy, data, matched, "tune", plan.tuning_bounds, prior)
     return {
-        "selected": choose_bound(tune),
-        "max_gini_increase": MAX_GINI_INCREASE,
+        "selected": choose_bound(tune, plan.tuning_allowance, (REFERENCE, *plan.new_bounds)),
+        "max_gini_increase": plan.tuning_allowance,
         "tuning_trace_sha256": {
             str(seed): {
-                bound: sha256(run_path(directory, policy, seed, "tune", bound).read_bytes()).hexdigest()
-                for bound in BOUNDS
+                bound: sha256(run_path(directory, policy, seed, "tune", bound, prior).read_bytes()).hexdigest()
+                for bound in plan.tuning_bounds
             }
             for seed in matched["seeds"]
         },
@@ -164,29 +220,31 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, default=Path("outputs/matched-fp32"))
     parser.add_argument("--policy", type=Path, default=Path("outputs/policy-ablation"))
+    parser.add_argument("--prior", type=Path, help="reuse a completed original clipping study and refine its selection")
     parser.add_argument("--dataset-root", type=Path, default=Path("outputs"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--phase", choices=("tune", "stress"), default="tune")
     parser.add_argument("--only-seeds", nargs="+", type=int, help="run a subset of the matched seeds")
     args = parser.parse_args()
-    settings, matched = study_settings(args.reference, args.policy, args.dataset_root)
+    plan = plan_for(args.prior)
+    settings, matched = study_settings(args.reference, args.policy, args.dataset_root, args.prior)
     seeds = matched["seeds"]
     if args.only_seeds and not set(args.only_seeds).issubset(seeds):
         parser.error("--only-seeds must be drawn from the reference study")
     args.output.mkdir(parents=True, exist_ok=True)
     _record_settings(args.output / "study.json", settings)
-    bounds = NEW_BOUNDS
+    bounds = plan.new_bounds
     if args.phase == "stress":
-        selection = locked_selection(args.output, args.policy, args.dataset_root, matched)
+        selection = locked_selection(args.output, args.policy, args.dataset_root, matched, args.prior)
         _record_settings(args.output / "selection.json", selection)
-        bounds = tuple(dict.fromkeys((REFERENCE, selection["selected"])))
+        bounds = plan.stress_bounds(selection["selected"])
         print(f"Locked clipping bound {selection['selected']} before stress runs", flush=True)
 
     revision = None
     for seed in args.only_seeds or seeds:
         pending = [
             (bound, path) for bound in bounds
-            if not (path := run_path(args.output, args.policy, seed, args.phase, bound)).exists()
+            if not (path := run_path(args.output, args.policy, seed, args.phase, bound, args.prior)).exists()
         ]
         if not pending:
             continue
@@ -210,7 +268,7 @@ def main() -> None:
             print(f"Running {path.stem}", flush=True)
             rows = study.run_federated(
                 config_for(matched, seed, args.phase, bound), profiles,
-                measure=True, train_batch=train_batch, outage_seed=schedule_seed(seed, args.phase),
+                measure=True, train_batch=train_batch, outage_seed=schedule_seed(seed, args.phase, plan),
             )
             _write_run(path, rows)
             print(f"Completed {path.stem} in {perf_counter() - started:.1f}s", flush=True)
