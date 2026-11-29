@@ -131,6 +131,40 @@ per-client, and worst-client perplexity. The example command samples eight
 held-out examples per split for a pilot. Use `--eval-max-examples 0` for
 full holdout evaluation.
 
+### Run the round-based aggregation baselines
+
+The same runner also accepts `ffa-lora`, `flora`, and `flexlora`. These
+methods aggregate the available replies once per round.
+
+| Method | Training and aggregation |
+| --- | --- |
+| FFA-LoRA | Uses a fixed rank of 8. Every client freezes the same seeded A. Flower sends only the B tensors in either direction and checks the shared A fingerprint before training. [Paper](https://arxiv.org/abs/2403.12313) |
+| FLoRA | Merges the accumulated backbone update and trains a freshly initialized local adapter at each client's rank. The server stacks weighted factors. Once the cumulative stack exceeds the smaller layer dimension, it folds the exact sum into a bounded checkpoint. The stateless Flower messages carry this cumulative checkpoint, so their byte counts reflect this transport. [Paper](https://arxiv.org/abs/2409.05976) |
+| FlexLoRA | Reconstructs and averages the absolute client adapters, runs one dense SVD per layer, and retains the leading directions for each client's rank. [Paper](https://arxiv.org/abs/2402.11505) |
+
+All methods use PEFT scaling of 1. The synchronous references use client
+example counts for aggregation weights. Their JSONL rows include upload and
+download tensor bytes for the new methods, excluding Flower framing. The
+FLoRA parameter guard counts incoming frozen factors alongside the local
+model before merging them.
+
+```sh
+for seed in 17 23 41; do
+  for method in ffa-lora flora flexlora; do
+    python -m fedlora.run --model tinystories --method "$method" \
+      --dataset-dir "outputs/dolly-seed$seed" --seed "$seed" --outages none \
+      --ticks 4 --max-length 64 --eval-max-examples 8 \
+      > "outputs/dolly-pilot/seed$seed-$method.jsonl"
+  done
+done
+
+python -m fedlora.report outputs/dolly-pilot --seeds 17 23 41 \
+  --methods central fedit ffa-lora flora flexlora compact
+```
+
+For a five-client Flower run, add the same method name to the trace
+configuration, for example `--run-config 'method="flora" ticks=2 outages="none"'`.
+
 For the Flower run, launch the local runtime with the training dependencies
 already installed and an absolute dataset directory visible to all five workers.
 

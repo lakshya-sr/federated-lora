@@ -7,7 +7,15 @@ from pathlib import Path
 from statistics import mean, stdev
 
 
-METHODS = {"central": "Centralized LoRA", "fedit": "FedIT-style", "compact": "Compact SVD"}
+METHODS = {
+    "central": "Centralized LoRA",
+    "fedit": "FedIT-style",
+    "compact": "Compact SVD",
+    "ffa-lora": "FFA-LoRA",
+    "flora": "FLoRA",
+    "flexlora": "FlexLoRA",
+}
+DEFAULT_METHODS = ("central", "fedit", "compact")
 METRICS = {"global_perplexity": "Global", "worst_client_perplexity": "Worst client"}
 
 
@@ -30,9 +38,11 @@ def _read_curve(path: Path) -> dict[int, dict]:
     return curve
 
 
-def aggregate_runs(directory: Path, seeds: list[int]) -> dict:
+def aggregate_runs(
+    directory: Path, seeds: list[int], methods: tuple[str, ...] = DEFAULT_METHODS
+) -> dict:
     summary = {}
-    for method in METHODS:
+    for method in methods:
         curves = [_read_curve(directory / f"seed{seed}-{method}.jsonl") for seed in seeds]
         versions = sorted(set.intersection(*(set(curve) for curve in curves)))
         if len(versions) < 2:
@@ -58,31 +68,39 @@ def plot(summary: dict, output: Path) -> None:
     from matplotlib import pyplot as plt
 
     figure, axes = plt.subplots(1, len(METRICS), figsize=(10, 4.6), layout="constrained")
-    palette = ("#355c9b", "#ad641d", "#177b68")
+    style = {
+        "central": ("#355c9b", "o"),
+        "fedit": ("#ad641d", "s"),
+        "compact": ("#177b68", "^"),
+        "ffa-lora": ("#85529e", "D"),
+        "flora": ("#b64b64", "P"),
+        "flexlora": ("#667318", "X"),
+    }
     for axis, (metric, title) in zip(axes, METRICS.items(), strict=True):
-        for (method, label), color in zip(METHODS.items(), palette, strict=True):
-            points = summary[method]["points"]
+        for method, result in summary.items():
+            color, marker = style[method]
+            points = result["points"]
             x = [point["version"] for point in points]
             y = [point[metric]["mean"] for point in points]
             sd = [point[metric]["std"] for point in points]
-            axis.plot(x, y, "o-", label=label, color=color)
+            axis.plot(x, y, marker=marker, label=METHODS[method], color=color)
             axis.fill_between(
                 x,
                 [max(0, value - spread) for value, spread in zip(y, sd)],
                 [value + spread for value, spread in zip(y, sd)],
                 color=color,
-                alpha=0.14,
+                alpha=0.14 if len(summary) <= 3 else 0.08,
             )
         axis.set(title=title, xlabel="Model updates", ylabel="Perplexity")
         axis.grid(alpha=0.24)
         axis.spines[["top", "right"]].set_visible(False)
-    samples = summary["central"]["global_validation_examples"]
+    samples = next(iter(summary.values()))["global_validation_examples"]
     seed_label = "seed" if len(samples) == 1 else "seeds"
     figure.suptitle(
         f"TinyStories-1M on Dolly-15k | {len(samples)} {seed_label}, "
         f"{samples[0]} global validation examples per seed"
     )
-    axes[0].legend(frameon=False)
+    axes[0].legend(frameon=False, fontsize=8 if len(summary) > 3 else None)
     figure.savefig(output, dpi=180)
     plt.close(figure)
 
@@ -91,10 +109,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
+    parser.add_argument("--methods", nargs="+", choices=tuple(METHODS), default=DEFAULT_METHODS)
     args = parser.parse_args()
     if any(seed < 0 for seed in args.seeds) or len(set(args.seeds)) != len(args.seeds):
         parser.error("--seeds must contain distinct non-negative values")
-    summary = aggregate_runs(args.directory, args.seeds)
+    if len(set(args.methods)) != len(args.methods):
+        parser.error("--methods must contain distinct methods")
+    summary = aggregate_runs(args.directory, args.seeds, tuple(args.methods))
     plot(summary, args.directory / "curves.png")
     (args.directory / "summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
