@@ -17,5 +17,5 @@ repo_dir=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd -- "$repo_dir"
 export FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
 exec flwr run ./scripts --stream \
-    --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0 init-args-num-cpus=2" \
+    --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0 init-args-num-cpus=1" \
     --run-config "$run_config"

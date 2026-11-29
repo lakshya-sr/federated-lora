@@ -265,6 +265,14 @@ def write_results(summary: dict, directory: Path) -> None:
                   "", "[Comparison chart](comparison.png) · [Rank-spread chart](rank-spread.png) · [Metrics](summary.json)", ""])
     if (directory / "system-profile.json").is_file():
         lines.extend(["[Client and server cost profile](system-profile.json)", ""])
+    earlier_studies = (
+        ("Dropout rates and patterns", "../dropout-sweep/summary.json"),
+        ("Server policy ablations", "../dropout-pilot/summary.json"),
+        ("Leave-one-out client influence", "../influence-pilot/summary.json"),
+    )
+    links = [f"- [{label}]({path})" for label, path in earlier_studies if (directory / path).is_file()]
+    if links:
+        lines.extend(["## Full-vocabulary TinyStories pilots", "", *links, ""])
     (directory / "results.md").write_text("\n".join(lines), encoding="utf-8")
 
 

@@ -219,8 +219,8 @@ pinned TinyStories checkpoint, its first 2,048 GPT-2 BPE tokens, and its
 original end-of-text token. The smaller
 vocabulary retains all byte tokens and the matching pretrained embedding
 rows. Each experiment uses one tokenizer across every arm. It evaluates
-24 examples per split after each tick at context length 48 and evaluates the complete global
-and client holdouts at initialization and after training. The convergence
+24 examples per split after each tick at context length 48 and evaluates
+the complete global and client holdouts at initialization and after training. The convergence
 target is a 0.10-nat improvement on the global checkpoint subset.
 
 The rank-spread cases use flat ranks (8, 8, 8, 8, 8) and wide ranks
