@@ -112,3 +112,32 @@ flwr run ./scripts --stream \
   --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0" \
   --run-config "model=\"tinystories\" dataset-dir=\"$PWD/outputs/dolly-seed17\" ticks=4 max-length=64 eval-max-examples=8 example-cap=3000 outages=\"none\""
 ```
+
+## Run the paired dropout pilot
+
+Prepare `outputs/dolly-seed17`, `outputs/dolly-seed23`, and
+`outputs/dolly-seed41` with their corresponding split seeds. Install the
+training and report extras, then run the study and report commands.
+
+```sh
+python -m fedlora.dropout_study --output outputs/dropout-pilot
+python -m fedlora.dropout_report outputs/dropout-pilot
+```
+
+The pilot uses the compact-SVD server with zero, 30% random, and 30%
+capability-correlated dropout. Each ablation switches off just one of capping,
+clipping, and staleness discounting on the capability-correlated trace. The
+reference caps weights at 3,000 examples and clips each client delta at a
+Frobenius norm of 0.5 across layers. All conditions train every scheduled job
+and apply dropout to the upload. At the default four ticks, the two 30%
+schedules each lose exactly six of 20 scheduled uploads per seed. Dropout
+and delivery times use logical ticks.
+
+The runner evaluates at initialization and after the final buffer drain.
+It records the split manifest checksums and settings. Repeating the command
+with the same settings resumes from the completed JSONL runs. The report
+verifies the schedules and summarizes paired perplexity differences, client
+drop and acceptance rates, stale and clipped update counts, and effective
+weight shares. These weight shares describe the aggregation coefficients;
+leave-one-out influence requires evaluating how each omission changes the
+global adapter.

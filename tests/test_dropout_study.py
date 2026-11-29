@@ -1,0 +1,49 @@
+import json
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from fedlora import fixture
+from fedlora.dropout_report import summarize
+from fedlora.dropout_study import study_configs
+from fedlora.simulation import TrainingResult, simulate
+
+
+class DropoutStudyTests(unittest.TestCase):
+    def test_paired_ablations_reuse_uploads_and_record_policy_effects(self):
+        seed = 17
+        configs = study_configs(seed, ticks=4, cap=20, clip=0.01)
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            settings = {"seeds": [seed], "runs": {str(seed): {k: asdict(v) for k, v in configs.items()}}}
+            (directory / "study.json").write_text(json.dumps(settings), encoding="utf-8")
+            traces = {}
+
+            def train_batch(jobs):
+                return {job.profile.client_id: TrainingResult(fixture.train(job, seed)) for job in jobs}
+
+            def evaluate(adapter):
+                metric = 1 + fixture.evaluate(adapter, seed)["fixture_mse"]
+                return {"global_perplexity": metric, "worst_client_perplexity": metric, "client_4_perplexity": metric}
+
+            for name, config in configs.items():
+                rows = list(simulate(
+                    config, fixture.initial_adapter(seed, 16), train_batch, evaluate,
+                    record_policy=True, evaluate_on_commit=False,
+                ))
+                self.assertEqual(sum("global_perplexity" in row for row in rows), 2)
+                traces[name] = [(row["dropped"], row["accepted_ages"]) for row in rows[1:]]
+                (directory / f"seed{seed}-{name}.jsonl").write_text(
+                    "\n".join(map(json.dumps, rows)), encoding="utf-8"
+                )
+
+            report = summarize(directory)
+            for name in ("no-cap", "no-clip", "no-discount"):
+                self.assertEqual(traces[name], traces["correlated"])
+            conditions = report["conditions"]
+            self.assertEqual(sum(conditions["random"]["mean_dropped_by_client"]), 6)
+            self.assertEqual(sum(conditions["correlated"]["mean_dropped_by_client"]), 6)
+            self.assertGreater(conditions["correlated"]["clipped"], 0)
+            self.assertEqual(conditions["no-clip"]["clipped"], 0)
+            self.assertAlmostEqual(sum(conditions["correlated"]["mean_effective_weight_share"]), 1)
