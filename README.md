@@ -197,6 +197,54 @@ flwr run ./scripts --stream \
   --run-config "model=\"tinystories\" dataset-dir=\"$PWD/outputs/dolly-seed17\" ticks=4 max-length=64 eval-max-examples=8 example-cap=3000 outages=\"none\""
 ```
 
+## Reproduce the matched full-holdout study
+
+Install the training and report extras and prepare Dolly splits for seeds 17,
+23, and 41.
+
+```sh
+python -m fedlora.matched_study --output outputs/matched-fp32
+python -m fedlora.matched_report outputs/matched-fp32
+```
+
+The default study runs eight training ticks per seed. It compares centralized
+LoRA with FedIT-style averaging, FFA-LoRA, FLoRA, FlexLoRA, and the buffered
+compact-SVD server. Federated methods use the same local step schedule and
+seeded upload-loss trace at 0% and 30% capability-correlated dropout. The
+round-based references retain their synchronous aggregation. The buffered
+method processes delayed uploads and then drains outstanding updates.
+
+The study uses `tinystories-2k`, which keeps the first and last blocks of a
+pinned TinyStories checkpoint, its first 2,048 GPT-2 BPE tokens, and its
+original end-of-text token. The smaller
+vocabulary retains all byte tokens and the matching pretrained embedding
+rows. Each experiment uses one tokenizer across every arm. It evaluates
+24 examples per split after each tick at context length 48 and evaluates the complete global
+and client holdouts at initialization and after training. The convergence
+target is a 0.10-nat improvement on the global checkpoint subset.
+
+The rank-spread cases use flat ranks (8, 8, 8, 8, 8) and wide ranks
+(2, 16, 16, 2, 4). Both layouts sum to 40 and use 152 rank-steps per tick.
+The experimental padded FedIT-style reference aligns factor slots by prefix
+during dispatch and averages with zero padding. These cases run at zero
+dropout to isolate the rank assignment.
+
+Finished traces are written atomically. Repeat the study command to resume.
+For parallel workers, use the same output directory and pass disjoint
+`--only-seeds` selections. The report checks split hashes, upload-loss traces,
+and full validation counts before producing the results table and charts.
+
+## Run the five-node demo
+
+```sh
+bash scripts/demo.sh
+bash scripts/demo.sh outputs/dolly-seed17
+```
+
+The first command uses the synthetic fixture. The second uses the prepared
+split and runs TinyStories 2K with the same burst schedule. The Flower log
+shows dropped uploads, stale accepted replies, and leave-one-out influence.
+
 ## Run the paired dropout pilot
 
 Prepare `outputs/dolly-seed17`, `outputs/dolly-seed23`, and
