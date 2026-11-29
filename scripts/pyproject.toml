@@ -11,6 +11,7 @@ dependencies = ["flwr[simulation]==1.43.0", "numpy>=2.0.2,<3"]
 
 [project.optional-dependencies]
 training = ["torch>=2.6,<3", "transformers>=4.51,<5", "peft>=0.15,<1"]
+low-precision = ["bitsandbytes==0.50.0"]
 report = ["matplotlib>=3.9,<4"]
 
 [tool.setuptools.packages.find]
@@ -37,6 +38,7 @@ dataset-dir = ""
 max-length = 128
 eval-max-examples = 64
 learning-rate = 0.005
+precision-profile = "fp32"
 transport-mode = "trace"
 buffer-size = 3
 max-staleness = 2

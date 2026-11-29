@@ -11,7 +11,7 @@ import numpy as np
 from .adapters import Adapter, Factors, check_adapter, payload_bytes, project, refactor, stack, update_norm
 from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS, flexlora, fresh_adapter, stack_flora
 from .influence import CommitMeasurement, adapter_distance
-from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads
+from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads, precision_metadata
 
 
 @dataclass(frozen=True)
@@ -90,6 +90,7 @@ class TrainingResult:
     adapter: Adapter
     input_tokens: int = 0
     supervised_tokens: int = 0
+    frozen_parameter_bytes: int = 0
 
 
 TrainBatch = Callable[[Sequence[Job]], dict[int, TrainingResult]]
@@ -236,7 +237,8 @@ def simulate(
     arrivals: dict[int, list[Reply]] = defaultdict(list)
     buffer = UpdateBuffer(config, initial, config.max_wait)
     influence = {profile.client_id: 0.0 for profile in profiles}
-    yield {"tick": -1, "version": buffer.version, **evaluate(initial)}
+    report_storage = measure or any(profile.precision != "fp32" for profile in profiles)
+    yield {"tick": -1, "version": buffer.version, **precision_metadata(profiles), **evaluate(initial)}
 
     for tick in range(config.ticks + max_delay):
         jobs = {}
@@ -294,6 +296,9 @@ def simulate(
             **(measurement.record(influence) if measurement is not None and accepted else {}),
             "input_tokens": sum(result.input_tokens for result in trained.values()),
             "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
+            **({"frozen_parameter_bytes_by_client": {
+                client: result.frozen_parameter_bytes for client, result in sorted(trained.items())
+            }} if report_storage and trained else {}),
             "adapter_upload_bytes": sum(
                 jobs[client].upload_bytes(result.adapter)
                 for client, result in trained.items()

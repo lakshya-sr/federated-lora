@@ -11,7 +11,7 @@ from flwr.serverapp import Grid
 from .adapters import Adapter, payload_bytes
 from .flower_records import read_training_result, train_message
 from .influence import CommitMeasurement
-from .profiles import Profile
+from .profiles import Profile, precision_metadata
 from .simulation import Evaluate, Job, Reply, RunConfig, UpdateBuffer
 
 
@@ -57,7 +57,7 @@ def run_live(
     attempts = dict.fromkeys(nodes, 0)
     influence = {profile.client_id: 0.0 for profile in nodes.values()}
     outcomes: Counter[str] = Counter()
-    yield {"event": "initial", "version": 0, **evaluate(initial)}
+    yield {"event": "initial", "version": 0, **precision_metadata(nodes.values()), **evaluate(initial)}
 
     def result_event(task: Pending, status: str, now: float, **details) -> dict:
         outcomes[status] += 1
@@ -95,6 +95,7 @@ def run_live(
                 task, reason or "buffered", now, age=buffer.version - task.job.version,
                 adapter_upload_bytes=payload_bytes(result.adapter),
                 input_tokens=result.input_tokens, supervised_tokens=result.supervised_tokens,
+                frozen_parameter_bytes=result.frozen_parameter_bytes,
             )
 
         now = clock()

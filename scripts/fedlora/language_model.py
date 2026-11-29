@@ -67,6 +67,41 @@ def _merge_backbone_delta(model: torch.nn.Module, adapter: Adapter) -> None:
             weight.add_((torch.from_numpy(factors.b) @ torch.from_numpy(factors.a)).to(weight.dtype))
 
 
+def _set_frozen_precision(model: torch.nn.Module, precision: str) -> None:
+    if precision == "fp32":
+        return
+    # The embeddings and their tied language-model head share one FP16 parameter.
+    for parameter in model.parameters():
+        if not parameter.requires_grad:
+            parameter.data = parameter.data.to(torch.float16)
+    if precision == "fp16":
+        return
+
+    try:
+        from bitsandbytes.nn import LinearNF4, Params4bit
+    except ImportError as error:
+        raise RuntimeError("NF4 clients require the low-precision extra") from error
+
+    head = model.get_output_embeddings()
+    frozen_linears = [
+        (parent, name, child)
+        for parent in model.modules()
+        for name, child in parent.named_children()
+        if isinstance(child, torch.nn.Linear) and child is not head and not child.weight.requires_grad
+    ]
+    for parent, name, layer in frozen_linears:
+        quantized = LinearNF4(
+            layer.in_features, layer.out_features, bias=layer.bias is not None,
+            compute_dtype=torch.float16, compress_statistics=False,
+        )
+        quantized.weight = Params4bit(
+            layer.weight.detach(), requires_grad=False, quant_type="nf4",
+            compress_statistics=False, module=quantized,
+        )
+        quantized.bias = layer.bias
+        setattr(parent, name, quantized.to("cpu"))
+
+
 @dataclass(frozen=True)
 class LanguageModel:
     name: str
@@ -158,15 +193,20 @@ class LanguageModel:
 
         return sample
 
-    def train(self, job: Job) -> TrainingResult:
+    def _client_model(self, job: Job) -> torch.nn.Module:
         model = self._build(job.profile.rank)
         if job.backbone_delta is not None:
             _merge_backbone_delta(model, job.backbone_delta)
+        _set_frozen_precision(model, job.profile.precision)
         _load_adapter(model, job.initial)
         if job.method == "ffa-lora":
             for name, parameter in model.named_parameters():
                 if ".lora_A." in name:
                     parameter.requires_grad_(False)
+        return model
+
+    def train(self, job: Job) -> TrainingResult:
+        model = self._client_model(job)
         generator = torch.Generator().manual_seed(self.seed + 257 * job.tick + job.profile.client_id)
         if self.data is None:
             examples = self._tokens(job.profile.client_id, job.profile.examples)
@@ -177,7 +217,12 @@ class LanguageModel:
         else:
             sample = self._dolly_sampler(self.data.clients[job.profile.client_id].train, generator)
         counts = self._train_steps(model, self._optimizer(model), job.profile.steps, sample)
-        return TrainingResult(_read_adapter(model), **counts)
+        frozen_parameter_bytes = sum(
+            parameter.numel() * parameter.element_size()
+            for parameter in model.parameters()
+            if not parameter.requires_grad
+        )
+        return TrainingResult(_read_adapter(model), frozen_parameter_bytes=frozen_parameter_bytes, **counts)
 
     def evaluate(self, adapter: Adapter) -> dict[str, float | int]:
         rank = next(iter(adapter.values())).rank

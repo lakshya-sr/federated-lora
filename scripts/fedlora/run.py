@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from .backends import get_backend
 from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS
-from .profiles import OUTAGE_PATTERNS, device_profiles
+from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, device_profiles
 from .simulation import Job, RunConfig, TrainingResult, simulate
 
 
@@ -26,11 +26,14 @@ def main() -> None:
     parser.add_argument("--max-length", type=int, default=128)
     parser.add_argument("--eval-max-examples", type=int, default=64, help="per split, or zero for all")
     parser.add_argument("--learning-rate", type=float, default=0.005)
+    parser.add_argument("--precision-profile", choices=PRECISION_PROFILES, default="fp32")
     parser.add_argument("--central-rank", type=int, choices=(2, 4, 8, 16), default=8)
     parser.add_argument("--central-steps-per-tick", type=int)
     args = parser.parse_args()
     if args.ticks < 1 or args.seed < 0:
         parser.error("--ticks must be positive and --seed must be non-negative")
+    if args.precision_profile != "fp32" and (args.model == "fixture" or args.method == "central"):
+        parser.error("--precision-profile requires federated language-model training")
     backend = get_backend(
         args.model,
         args.seed,
@@ -65,6 +68,7 @@ def main() -> None:
     profiles = device_profiles(
         fixed_rank=config.fixed_rank,
         counts=backend.counts,
+        precision_profile=args.precision_profile,
     )
 
     def train_batch(jobs: Sequence[Job]) -> dict[int, TrainingResult]:

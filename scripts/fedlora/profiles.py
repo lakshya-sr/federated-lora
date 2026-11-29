@@ -1,5 +1,6 @@
 """Five device profiles and reproducible network events."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -7,6 +8,8 @@ import numpy as np
 
 OUTAGE_PATTERNS = ("none", "random", "bursty", "correlated")
 DEFAULT_EXAMPLE_COUNTS = (50, 25, 15, 7, 3)
+CLIENT_PRECISIONS = ("fp32", "fp16", "nf4")
+PRECISION_PROFILES = ("fp32", "fp16", "mixed")
 
 
 @dataclass(frozen=True)
@@ -16,19 +19,34 @@ class Profile:
     steps: int
     examples: int
     delay_ticks: int
+    precision: str = "fp32"
+
+    def __post_init__(self) -> None:
+        if self.precision not in CLIENT_PRECISIONS:
+            raise ValueError(f"unknown client precision: {self.precision}")
 
 
 def device_profiles(
-    *, fixed_rank: int | None = None, counts: tuple[int, ...] = DEFAULT_EXAMPLE_COUNTS
+    *,
+    fixed_rank: int | None = None,
+    counts: tuple[int, ...] = DEFAULT_EXAMPLE_COUNTS,
+    precision_profile: str = "fp32",
 ) -> tuple[Profile, ...]:
     if len(counts) != 5 or min(counts) < 1:
         raise ValueError("expected five positive training example counts")
+    if precision_profile not in PRECISION_PROFILES:
+        raise ValueError(f"unknown precision profile: {precision_profile}")
+    precisions = ("fp16", "fp16", "fp16", "nf4", "nf4") if precision_profile == "mixed" else (precision_profile,) * 5
     return tuple(
-        Profile(client, fixed_rank or rank, steps, examples, delay)
-        for client, (rank, steps, examples, delay) in enumerate(
-            zip((16, 8, 8, 4, 2), (8, 4, 4, 2, 1), counts, (0, 0, 1, 1, 2), strict=True)
+        Profile(client, fixed_rank or rank, steps, examples, delay, precision)
+        for client, (rank, steps, examples, delay, precision) in enumerate(
+            zip((16, 8, 8, 4, 2), (8, 4, 4, 2, 1), counts, (0, 0, 1, 1, 2), precisions, strict=True)
         )
     )
+
+
+def precision_metadata(profiles: Iterable[Profile]) -> dict[str, dict[str, str]]:
+    return {"client_precision": {str(profile.client_id): profile.precision for profile in profiles}}
 
 
 def lost_uploads(

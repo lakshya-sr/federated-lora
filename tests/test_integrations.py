@@ -49,6 +49,55 @@ class OptionalIntegrationTests(unittest.TestCase):
         all(find_spec(module) for module in ("torch", "transformers", "peft")),
         "requires the training extra",
     )
+    def test_fp16_keeps_the_adapter_in_fp32(self):
+        import torch
+
+        from fedlora.language_model import LanguageModel
+
+        backend = LanguageModel("gpt-neo", 17)
+        profile = device_profiles(precision_profile="fp16")[-1]
+        initial = backend.initial_adapter(profile.rank)
+        job = Job(profile, 0, 0, initial)
+        model = backend._client_model(job)
+        for parameter in model.parameters():
+            self.assertEqual(parameter.dtype, torch.float32 if parameter.requires_grad else torch.float16)
+        result = backend.train(job)
+        job.validate(result.adapter)
+        self.assertTrue(any(np.count_nonzero(pair.b) for pair in result.adapter.values()))
+
+    @unittest.skipUnless(
+        all(find_spec(module) for module in ("torch", "transformers", "peft", "bitsandbytes")),
+        "requires the training and low-precision extras",
+    )
+    def test_nf4_client_trains_and_uploads_a_finite_adapter(self):
+        import torch
+        from bitsandbytes.nn import LinearNF4
+
+        from fedlora.language_model import LanguageModel
+
+        backend = LanguageModel("gpt-neo", 17)
+        fp16 = device_profiles(precision_profile="fp16")[-1]
+        nf4 = device_profiles(precision_profile="mixed")[-1]
+        initial = backend.initial_adapter(nf4.rank)
+        job = Job(nf4, 0, 0, initial, "ffa-lora")
+        model = backend._client_model(job)
+        layers = [layer for layer in model.modules() if isinstance(layer, LinearNF4)]
+        self.assertTrue(layers)
+        for layer in layers:
+            self.assertEqual(layer.weight.dtype, torch.uint8)
+            self.assertEqual(layer.weight.numel() * 2, layer.in_features * layer.out_features)
+            self.assertIsNotNone(layer.weight.quant_state)
+        self.assertIs(model.get_input_embeddings().weight, model.get_output_embeddings().weight)
+        result = backend.train(job)
+        job.validate(result.adapter)
+        reference = backend.train(Job(fp16, 0, 0, initial, "ffa-lora"))
+        self.assertLess(result.frozen_parameter_bytes, reference.frozen_parameter_bytes)
+        self.assertTrue(any(np.count_nonzero(pair.b) for pair in result.adapter.values()))
+
+    @unittest.skipUnless(
+        all(find_spec(module) for module in ("torch", "transformers", "peft")),
+        "requires the training extra",
+    )
     def test_tiny_peft_freezes_a_and_merges_flora_backbone(self):
         import torch
 

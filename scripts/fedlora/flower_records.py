@@ -55,6 +55,7 @@ def train_message(
             "rank": job.profile.rank,
             "steps": job.profile.steps,
             "examples": job.profile.examples,
+            "precision": job.profile.precision,
             "reply-delay": reply_delay,
             "method": job.method,
         }),
@@ -73,10 +74,15 @@ def read_training_result(response: Message, job: Job) -> TrainingResult:
     returned = response.content.config_records["job"]
     if (returned["tick"], returned["version"]) != (job.tick, job.version):
         raise ValueError("reply references a different training task")
+    if returned.get("precision", "fp32") != job.profile.precision:
+        raise ValueError("reply reports a different client precision")
     input_tokens = int(returned["input-tokens"])
     supervised_tokens = int(returned["supervised-tokens"])
+    frozen_parameter_bytes = int(returned.get("frozen-parameter-bytes", 0))
     if not 0 <= supervised_tokens <= input_tokens:
         raise ValueError("invalid training token counts")
+    if frozen_parameter_bytes < 0:
+        raise ValueError("invalid frozen parameter byte count")
     return TrainingResult(
         decode_adapter(
             response.content.array_records["adapter"],
@@ -84,4 +90,5 @@ def read_training_result(response: Message, job: Job) -> TrainingResult:
         ),
         input_tokens,
         supervised_tokens,
+        frozen_parameter_bytes,
     )

@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 @app.main()
 def main(grid: Grid, context: Context) -> None:
     options = context.run_config
+    model = str(options["model"])
+    precision_profile = str(options.get("precision-profile", "fp32"))
+    if model == "fixture" and precision_profile != "fp32":
+        raise ValueError("precision-profile requires language-model training")
     method = str(options["method"])
     transport = str(options["transport-mode"])
     if transport not in ("trace", "live"):
@@ -40,7 +44,7 @@ def main(grid: Grid, context: Context) -> None:
         staleness_power=float(options["staleness-power"]),
     )
     backend = get_backend(
-        str(options["model"]),
+        model,
         config.seed,
         dataset_dir=str(options["dataset-dir"]),
         max_length=int(options["max-length"]),
@@ -50,6 +54,7 @@ def main(grid: Grid, context: Context) -> None:
     profiles = device_profiles(
         fixed_rank=config.fixed_rank,
         counts=backend.counts,
+        precision_profile=precision_profile,
     )
     nodes = sorted(grid.get_node_ids())
     if len(nodes) != len(profiles):

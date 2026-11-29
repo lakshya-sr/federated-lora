@@ -24,6 +24,7 @@ def train(message: Message, context: Context) -> Message:
         steps=int(config["steps"]),
         examples=int(config["examples"]),
         delay_ticks=0,
+        precision=str(config.get("precision", "fp32")),
     )
     options = context.run_config
     seed = int(options["seed"])
@@ -61,8 +62,10 @@ def train(message: Message, context: Context) -> Message:
             "job": ConfigRecord({
                 "tick": job.tick,
                 "version": job.version,
+                "precision": job.profile.precision,
                 "input-tokens": result.input_tokens,
                 "supervised-tokens": result.supervised_tokens,
+                "frozen-parameter-bytes": result.frozen_parameter_bytes,
             }),
         }),
         reply_to=message,
