@@ -1,5 +1,7 @@
 """ClientApp entry point for a single local training task."""
 
+from time import sleep
+
 from flwr.app import ConfigRecord, Context, Message, RecordDict
 from flwr.clientapp import ClientApp
 
@@ -38,6 +40,9 @@ def train(message: Message, context: Context) -> Message:
         learning_rate=float(options["learning-rate"]),
     )
     result = backend.train(job)
+    reply_delay = float(config.get("reply-delay", 0.0))
+    if reply_delay:
+        sleep(reply_delay)
     return Message(
         RecordDict({
             "adapter": encode_adapter(result.adapter),
