@@ -28,11 +28,25 @@ def train(message: Message, context: Context) -> Message:
         version=int(config["version"]),
         initial=decode_adapter(message.content.array_records["adapter"]),
     )
-    backend = get_backend(str(context.run_config["model"]), int(context.run_config["seed"]))
+    options = context.run_config
+    backend = get_backend(
+        str(options["model"]),
+        int(options["seed"]),
+        dataset_dir=str(options["dataset-dir"]),
+        max_length=int(options["max-length"]),
+        eval_max_examples=int(options["eval-max-examples"]),
+        learning_rate=float(options["learning-rate"]),
+    )
+    result = backend.train(job)
     return Message(
         RecordDict({
-            "adapter": encode_adapter(backend.train(job)),
-            "job": ConfigRecord({"tick": job.tick, "version": job.version}),
+            "adapter": encode_adapter(result.adapter),
+            "job": ConfigRecord({
+                "tick": job.tick,
+                "version": job.version,
+                "input-tokens": result.input_tokens,
+                "supervised-tokens": result.supervised_tokens,
+            }),
         }),
         reply_to=message,
     )

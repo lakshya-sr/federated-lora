@@ -4,16 +4,15 @@ import argparse
 import json
 from collections.abc import Sequence
 
-from .adapters import Adapter
 from .backends import get_backend
-from .profiles import OUTAGE_PATTERNS
-from .simulation import Job, RunConfig, simulate
+from .profiles import OUTAGE_PATTERNS, device_profiles
+from .simulation import Job, RunConfig, TrainingResult, simulate
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("fixture", "gpt-neo", "tinystories"), default="fixture")
-    parser.add_argument("--method", choices=("fedit", "dense", "compact"), default="compact")
+    parser.add_argument("--method", choices=("fedit", "dense", "compact", "central"), default="compact")
     parser.add_argument("--outages", choices=OUTAGE_PATTERNS, default="correlated")
     parser.add_argument("--dropout-rate", type=float, default=0.3)
     parser.add_argument("--ticks", type=int, default=8)
@@ -21,7 +20,35 @@ def main() -> None:
     parser.add_argument("--example-cap", type=int, default=25)
     parser.add_argument("--clip-norm", type=float, default=1.0)
     parser.add_argument("--staleness-power", type=float, default=1.0)
+    parser.add_argument("--dataset-dir", default="", help="directory of prepared Dolly splits")
+    parser.add_argument("--max-length", type=int, default=128)
+    parser.add_argument("--eval-max-examples", type=int, default=64, help="per split, or zero for all")
+    parser.add_argument("--learning-rate", type=float, default=0.005)
+    parser.add_argument("--central-rank", type=int, choices=(2, 4, 8, 16), default=8)
+    parser.add_argument("--central-steps-per-tick", type=int)
     args = parser.parse_args()
+    if args.ticks < 1 or args.seed < 0:
+        parser.error("--ticks must be positive and --seed must be non-negative")
+    backend = get_backend(
+        args.model,
+        args.seed,
+        dataset_dir=args.dataset_dir,
+        max_length=args.max_length,
+        eval_max_examples=args.eval_max_examples,
+        learning_rate=args.learning_rate,
+    )
+    if args.method == "central":
+        if backend.fit_central is None:
+            parser.error("central requires --model tinystories and prepared Dolly splits")
+        steps = args.central_steps_per_tick
+        if steps is None:
+            steps = sum(profile.steps for profile in device_profiles())
+        if steps < 1:
+            parser.error("--central-steps-per-tick must be positive")
+        for row in backend.fit_central(args.central_rank, args.ticks, steps):
+            print(json.dumps(row, sort_keys=True), flush=True)
+        return
+
     config = RunConfig(
         seed=args.seed,
         ticks=args.ticks,
@@ -33,12 +60,17 @@ def main() -> None:
         clip_norm=args.clip_norm,
         staleness_power=args.staleness_power,
     )
-    backend = get_backend(args.model, config.seed)
+    profiles = device_profiles(
+        fixed_rank=config.global_rank if args.method == "fedit" else None,
+        counts=backend.counts,
+    )
 
-    def train_batch(jobs: Sequence[Job]) -> dict[int, Adapter]:
+    def train_batch(jobs: Sequence[Job]) -> dict[int, TrainingResult]:
         return {job.profile.client_id: backend.train(job) for job in jobs}
 
-    for row in simulate(config, backend.initial_adapter(config.global_rank), train_batch, backend.evaluate):
+    for row in simulate(
+        config, backend.initial_adapter(config.global_rank), train_batch, backend.evaluate, profiles=profiles
+    ):
         print(json.dumps(row, sort_keys=True), flush=True)
 
 

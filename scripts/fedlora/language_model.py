@@ -1,20 +1,26 @@
 """CPU PEFT training on the project's two sub-5M language models."""
 
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from math import exp
 
 import torch
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
-from transformers import GPTNeoConfig, GPTNeoForCausalLM
+from transformers import AutoTokenizer, GPTNeoConfig, GPTNeoForCausalLM
 
 from .adapters import Adapter, Factors
-from .simulation import Job
+from .dolly import DollyData
+from .dolly_batches import DollyBatches
+from .simulation import Job, TrainingResult
 
 
 PARAMETER_LIMIT = 5_000_000
 TARGETS = ("q_proj", "v_proj")
 PRETRAINED_MODEL = "roneneldan/TinyStories-1M"
+MODEL_REVISION = "77f1b168e219585646439073245fe87e56b3023e"
 SEQUENCE_LENGTH = 24
+BATCH_SIZE = 2
 
 
 def _check_parameter_limit(model: torch.nn.Module) -> None:
@@ -54,13 +60,24 @@ def _load_adapter(model: torch.nn.Module, adapter: Adapter) -> None:
 class LanguageModel:
     name: str
     seed: int
+    data: DollyData | None = None
+    max_length: int = 128
+    eval_max_examples: int = 64
+    learning_rate: float = 0.005
+
+    @cached_property
+    def _dolly_batches(self) -> DollyBatches:
+        if self.data is None:
+            raise ValueError("Dolly training requires prepared splits")
+        tokenizer = AutoTokenizer.from_pretrained(PRETRAINED_MODEL, revision=MODEL_REVISION)
+        return DollyBatches(self.data, tokenizer, self.max_length)
 
     def _build(self, rank: int) -> torch.nn.Module:
         torch.set_num_threads(1)
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(self.seed)
             if self.name == "tinystories":
-                base = GPTNeoForCausalLM.from_pretrained(PRETRAINED_MODEL)
+                base = GPTNeoForCausalLM.from_pretrained(PRETRAINED_MODEL, revision=MODEL_REVISION)
             else:
                 base = GPTNeoForCausalLM(
                     GPTNeoConfig(
@@ -93,28 +110,109 @@ class LanguageModel:
         stride = 1 + partition % 5
         return 3 + (starts + stride * torch.arange(SEQUENCE_LENGTH)) % 253
 
-    def train(self, job: Job) -> Adapter:
+    def _optimizer(self, model: torch.nn.Module) -> torch.optim.Optimizer:
+        return torch.optim.AdamW(
+            (parameter for parameter in model.parameters() if parameter.requires_grad),
+            lr=self.learning_rate,
+        )
+
+    def _train_steps(
+        self,
+        model: torch.nn.Module,
+        optimizer: torch.optim.Optimizer,
+        steps: int,
+        sample: Callable[[], dict[str, torch.Tensor]],
+    ) -> dict[str, int]:
+        model.train()
+        input_tokens = supervised_tokens = 0
+        for _ in range(steps):
+            batch = sample()
+            optimizer.zero_grad()
+            model(**batch).loss.backward()
+            optimizer.step()
+            input_tokens += (
+                int(batch["attention_mask"].sum())
+                if "attention_mask" in batch
+                else batch["input_ids"].numel()
+            )
+            supervised_tokens += int(batch["labels"][:, 1:].ne(-100).sum())
+        return {"input_tokens": input_tokens, "supervised_tokens": supervised_tokens}
+
+    def _dolly_sampler(
+        self, indices: tuple[int, ...], generator: torch.Generator
+    ) -> Callable[[], dict[str, torch.Tensor]]:
+        def sample() -> dict[str, torch.Tensor]:
+            positions = torch.randint(len(indices), (BATCH_SIZE,), generator=generator)
+            return self._dolly_batches.batch([indices[position] for position in positions.tolist()])
+
+        return sample
+
+    def train(self, job: Job) -> TrainingResult:
         model = self._build(job.profile.rank)
         _load_adapter(model, job.initial)
-        model.train()
-        examples = self._tokens(job.profile.client_id, job.profile.examples)
         generator = torch.Generator().manual_seed(self.seed + 257 * job.tick + job.profile.client_id)
-        optimizer = torch.optim.AdamW(
-            (parameter for parameter in model.parameters() if parameter.requires_grad), lr=0.005
-        )
-        for _ in range(job.profile.steps):
-            tokens = examples[torch.randint(len(examples), (2,), generator=generator)]
-            optimizer.zero_grad()
-            model(input_ids=tokens, labels=tokens).loss.backward()
-            optimizer.step()
-        return _read_adapter(model)
+        if self.data is None:
+            examples = self._tokens(job.profile.client_id, job.profile.examples)
 
-    def evaluate(self, adapter: Adapter) -> dict[str, float]:
+            def sample() -> dict[str, torch.Tensor]:
+                tokens = examples[torch.randint(len(examples), (BATCH_SIZE,), generator=generator)]
+                return {"input_ids": tokens, "labels": tokens}
+        else:
+            sample = self._dolly_sampler(self.data.clients[job.profile.client_id].train, generator)
+        counts = self._train_steps(model, self._optimizer(model), job.profile.steps, sample)
+        return TrainingResult(_read_adapter(model), **counts)
+
+    def evaluate(self, adapter: Adapter) -> dict[str, float | int]:
         rank = next(iter(adapter.values())).rank
         model = self._build(rank)
         _load_adapter(model, adapter)
+        return self._evaluate_model(model)
+
+    def _evaluate_model(self, model: torch.nn.Module) -> dict[str, float | int]:
         model.eval()
-        tokens = self._tokens(99, 10)
         with torch.inference_mode():
-            loss = model(input_ids=tokens, labels=tokens).loss.item()
-        return {"synthetic_loss": loss, "synthetic_perplexity": exp(loss)}
+            if self.data is None:
+                tokens = self._tokens(99, 10)
+                loss = model(input_ids=tokens, labels=tokens).loss.item()
+                return {"synthetic_loss": loss, "synthetic_perplexity": exp(loss)}
+            metrics = self._dolly_metrics(model, self.data.global_validation, "global")
+            client_perplexities = []
+            for index, split in enumerate(self.data.clients):
+                name = f"client_{index}"
+                client_metrics = self._dolly_metrics(model, split.validation, name)
+                client_perplexities.append(client_metrics[f"{name}_perplexity"])
+                metrics.update(client_metrics)
+            metrics["worst_client_perplexity"] = max(client_perplexities)
+            return metrics
+
+    def _dolly_metrics(
+        self, model: torch.nn.Module, indices: tuple[int, ...], name: str
+    ) -> dict[str, float | int]:
+        subset = indices[:self.eval_max_examples or None]
+        total = 0
+        nll = 0.0
+        for offset in range(0, len(subset), BATCH_SIZE):
+            batch = self._dolly_batches.batch(subset[offset:offset + BATCH_SIZE])
+            tokens = int(batch["labels"][:, 1:].ne(-100).sum())
+            nll += model(**batch).loss.item() * tokens
+            total += tokens
+        loss = nll / total
+        return {
+            f"{name}_loss": loss,
+            f"{name}_perplexity": exp(loss),
+            f"{name}_validation_tokens": total,
+            f"{name}_validation_examples": len(subset),
+        }
+
+    def fit_central(self, rank: int, ticks: int, steps_per_tick: int) -> Iterator[dict]:
+        if self.data is None:
+            raise ValueError("the centralized reference requires a Dolly dataset")
+        model = self._build(rank)
+        optimizer = self._optimizer(model)
+        pooled = tuple(index for split in self.data.clients for index in split.train)
+        generator = torch.Generator().manual_seed(self.seed)
+        sample = self._dolly_sampler(pooled, generator)
+        yield {"tick": -1, "version": 0, **self._evaluate_model(model)}
+        for tick in range(ticks):
+            counts = self._train_steps(model, optimizer, steps_per_tick, sample)
+            yield {"tick": tick, "version": tick + 1, **counts, **self._evaluate_model(model)}

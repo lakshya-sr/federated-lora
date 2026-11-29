@@ -1,31 +1,56 @@
 """Select the training implementation shared by both runners."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import partial
+from functools import lru_cache, partial
+from math import isfinite
+from pathlib import Path
 
 from . import fixture
 from .adapters import Adapter
-from .simulation import Evaluate, Job
+from .dolly import load_dolly
+from .profiles import DEFAULT_EXAMPLE_COUNTS
+from .simulation import Evaluate, Job, TrainingResult
 
 
 @dataclass(frozen=True)
 class Backend:
     initial_adapter: Callable[[int], Adapter]
-    train: Callable[[Job], Adapter]
+    train: Callable[[Job], TrainingResult]
     evaluate: Evaluate
+    counts: tuple[int, ...] = DEFAULT_EXAMPLE_COUNTS
+    fit_central: Callable[[int, int, int], Iterator[dict]] | None = None
 
 
-def get_backend(name: str, seed: int) -> Backend:
+@lru_cache(maxsize=4)
+def get_backend(
+    name: str,
+    seed: int,
+    *,
+    dataset_dir: str = "",
+    max_length: int = 128,
+    eval_max_examples: int = 64,
+    learning_rate: float = 0.005,
+) -> Backend:
+    if dataset_dir and name != "tinystories":
+        raise ValueError("prepared Dolly splits require the tinystories model")
     if name == "fixture":
         return Backend(
             partial(fixture.initial_adapter, seed),
-            partial(fixture.train, seed=seed),
+            lambda job: TrainingResult(fixture.train(job, seed)),
             partial(fixture.evaluate, seed=seed),
         )
     if name in ("gpt-neo", "tinystories"):
         from .language_model import LanguageModel
 
-        trainer = LanguageModel(name, seed)
-        return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate)
+        if not 16 <= max_length <= 2048 or eval_max_examples < 0:
+            raise ValueError("max length must be 16–2048 and eval max examples must be non-negative")
+        if not isfinite(learning_rate) or learning_rate <= 0:
+            raise ValueError("learning rate must be positive and finite")
+        data = load_dolly(Path(dataset_dir).resolve()) if dataset_dir else None
+        trainer = LanguageModel(name, seed, data, max_length, eval_max_examples, learning_rate)
+        if data is None:
+            return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate)
+        counts = tuple(len(split.train) for split in data.clients)
+        return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate, counts, trainer.fit_central)
     raise ValueError(f"unknown model: {name}")

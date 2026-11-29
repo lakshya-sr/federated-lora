@@ -55,8 +55,15 @@ class Reply:
     trained: Adapter
 
 
-TrainBatch = Callable[[Sequence[Job]], dict[int, Adapter]]
-Evaluate = Callable[[Adapter], dict[str, float]]
+@dataclass(frozen=True)
+class TrainingResult:
+    adapter: Adapter
+    input_tokens: int = 0
+    supervised_tokens: int = 0
+
+
+TrainBatch = Callable[[Sequence[Job]], dict[int, TrainingResult]]
+Evaluate = Callable[[Adapter], dict[str, float | int]]
 
 
 def apply_updates(
@@ -100,10 +107,16 @@ def apply_updates(
 
 
 def simulate(
-    config: RunConfig, initial: Adapter, train_batch: TrainBatch, evaluate: Evaluate
+    config: RunConfig,
+    initial: Adapter,
+    train_batch: TrainBatch,
+    evaluate: Evaluate,
+    *,
+    profiles: tuple[Profile, ...] | None = None,
 ) -> Iterator[dict]:
     fixed_rank = config.global_rank if config.method == "fedit" else None
-    profiles = device_profiles(fixed_rank=fixed_rank)
+    if profiles is None:
+        profiles = device_profiles(fixed_rank=fixed_rank)
     lost = lost_uploads(profiles, config.ticks, config.outages, config.dropout_rate, config.seed)
     max_delay = max(profile.delay_ticks for profile in profiles) if fixed_rank is None else 0
     arrivals: dict[int, list[Reply]] = defaultdict(list)
@@ -123,8 +136,9 @@ def simulate(
         missing = sorted(jobs.keys() - trained.keys())
         dropped = []
         invalid = []
-        for client_id, adapter in sorted(trained.items()):
+        for client_id, result in sorted(trained.items()):
             job = jobs[client_id]
+            adapter = result.adapter
             if (tick, client_id) in lost:
                 dropped.append(client_id)
                 continue
@@ -170,11 +184,13 @@ def simulate(
             "invalid": invalid,
             "expired": expired,
             "repeated": repeated,
+            "input_tokens": sum(result.input_tokens for result in trained.values()),
+            "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
             "adapter_upload_bytes": sum(
                 factors.a.nbytes + factors.b.nbytes
-                for client, adapter in trained.items()
+                for client, result in trained.items()
                 if client not in dropped
-                for factors in adapter.values()
+                for factors in result.adapter.values()
             ),
             **metrics,
         }

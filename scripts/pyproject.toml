@@ -32,3 +32,7 @@ seed = 17
 example-cap = 25
 clip-norm = 1.0
 staleness-power = 1.0
+dataset-dir = ""
+max-length = 128
+eval-max-examples = 64
+learning-rate = 0.005

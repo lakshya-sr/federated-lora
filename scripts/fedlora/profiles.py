@@ -6,6 +6,7 @@ import numpy as np
 
 
 OUTAGE_PATTERNS = ("none", "random", "bursty", "correlated")
+DEFAULT_EXAMPLE_COUNTS = (50, 25, 15, 7, 3)
 
 
 @dataclass(frozen=True)
@@ -17,11 +18,15 @@ class Profile:
     delay_ticks: int
 
 
-def device_profiles(*, fixed_rank: int | None = None) -> tuple[Profile, ...]:
+def device_profiles(
+    *, fixed_rank: int | None = None, counts: tuple[int, ...] = DEFAULT_EXAMPLE_COUNTS
+) -> tuple[Profile, ...]:
+    if len(counts) != 5 or min(counts) < 1:
+        raise ValueError("expected five positive training example counts")
     return tuple(
         Profile(client, fixed_rank or rank, steps, examples, delay)
         for client, (rank, steps, examples, delay) in enumerate(
-            zip((16, 8, 8, 4, 2), (8, 4, 4, 2, 1), (50, 25, 15, 7, 3), (0, 0, 1, 1, 2))
+            zip((16, 8, 8, 4, 2), (8, 4, 4, 2, 1), counts, (0, 0, 1, 1, 2), strict=True)
         )
     )
 

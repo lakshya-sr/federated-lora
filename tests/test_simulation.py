@@ -5,7 +5,7 @@ import numpy as np
 from fedlora import fixture
 from fedlora.adapters import Factors, project, refactor, stack
 from fedlora.profiles import device_profiles, lost_uploads
-from fedlora.simulation import Job, Reply, RunConfig, apply_updates, simulate
+from fedlora.simulation import Job, Reply, RunConfig, TrainingResult, apply_updates, simulate
 
 
 class SimulationTests(unittest.TestCase):
@@ -57,7 +57,10 @@ class SimulationTests(unittest.TestCase):
             return list(simulate(
                 config,
                 fixture.initial_adapter(config.seed, config.global_rank),
-                lambda jobs: {job.profile.client_id: fixture.train(job, config.seed) for job in jobs},
+                lambda jobs: {
+                    job.profile.client_id: TrainingResult(fixture.train(job, config.seed))
+                    for job in jobs
+                },
                 lambda state: fixture.evaluate(state, config.seed),
             ))
 

@@ -5,7 +5,6 @@ import json
 import shutil
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -15,6 +14,7 @@ import numpy as np
 
 
 DATASET_REVISION = "bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a"
+DATASET_SHA256 = "2df9083338b4abd6bceb5635764dab5d833b393b55759dffb0959b6fcbf794ec"
 DATASET_URL = (
     "https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/"
     f"{DATASET_REVISION}/databricks-dolly-15k.jsonl"
@@ -142,9 +142,11 @@ def prepare_dolly(
         with NamedTemporaryFile(dir=output, delete=False) as temporary:
             downloaded = Path(temporary.name)
             try:
-                with urlopen(DATASET_URL, timeout=30) as response:
+                with urlopen(DATASET_URL, timeout=90) as response:
                     shutil.copyfileobj(response, temporary)
                 temporary.close()
+                if sha256(downloaded.read_bytes()).hexdigest() != DATASET_SHA256:
+                    raise ValueError("the downloaded Dolly file does not match the pinned checksum")
                 downloaded.replace(raw_path)
             finally:
                 downloaded.unlink(missing_ok=True)
@@ -182,7 +184,6 @@ def prepare_dolly(
     }
 
 
-@lru_cache(maxsize=4)
 def load_dolly(directory: Path) -> DollyData:
     rows, fingerprint = _read(directory / "dataset.jsonl")
     manifest = json.loads((directory / "splits.json").read_text(encoding="utf-8"))
