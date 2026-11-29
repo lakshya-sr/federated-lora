@@ -270,6 +270,20 @@ reference. The stress phase records that selection before running it and
 splits. The runner verifies the split hashes and settings and can resume
 finished traces or exact local training batches.
 
+To refine the selection, pass the completed original clipping study.
+
+```sh
+python -m fedlora.clip_study --prior outputs/clipping-study --output outputs/clipping-refinement --phase tune
+python -m fedlora.clip_study --prior outputs/clipping-study --output outputs/clipping-refinement --phase stress
+python -m fedlora.clip_report outputs/clipping-refinement --prior outputs/clipping-study
+```
+
+The refinement compares bounds 0.75 and 0.875 with the 0.5 reference at
+30% dropout. It reuses the 1.0 tuning trace for context and applies a
+stricter Gini allowance of 0.015 for selection. The 50% stress phase locks
+the selection, tests both 0.5 and 1.0 as controls, and uses a fresh set of
+outage seeds. Its Gini allowance is 0.020.
+
 ### Reproduce the matched mixed-precision study
 
 ```sh

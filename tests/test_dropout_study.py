@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fedlora import fixture
-from fedlora.clip_study import choose_bound, schedule_seed
+from fedlora.clip_study import REFINEMENT, choose_bound, schedule_seed
 from fedlora.dropout_report import summarize
 from fedlora.dropout_study import _reuse_run, study_configs, sweep_configs
 from fedlora.dropout_sweep_report import summarize as summarize_sweep
@@ -35,6 +35,21 @@ class DropoutStudyTests(unittest.TestCase):
             )
         }
         self.assertEqual(choose_bound(conditions), "1.0")
+
+    def test_clip_refinement_uses_a_tighter_selection_budget_and_new_stress_schedule(self):
+        conditions = {
+            bound: {"gini": {"mean": gini}, "final": {"worst_client_perplexity": {"mean": loss}}}
+            for bound, gini, loss in (
+                ("0.5", 0.387, 5400), ("0.75", 0.396, 4700),
+                ("0.875", 0.404, 4400), ("1.0", 0.390, 4100),
+            )
+        }
+        candidates = ("0.5", *REFINEMENT.new_bounds)
+        chosen = choose_bound(conditions, REFINEMENT.tuning_allowance, candidates)
+        self.assertEqual(chosen, "0.75")
+        self.assertEqual(REFINEMENT.stress_bounds(chosen), ("0.5", "1.0", "0.75"))
+        self.assertEqual(schedule_seed(17, "tune", REFINEMENT), 17)
+        self.assertNotEqual(schedule_seed(17, "stress", REFINEMENT), schedule_seed(17, "stress"))
 
     def test_independent_outage_seed_changes_the_schedule_without_changing_the_training_seed(self):
         seed = 17
