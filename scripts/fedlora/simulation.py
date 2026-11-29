@@ -8,6 +8,7 @@ from math import isfinite
 import numpy as np
 
 from .adapters import Adapter, Factors, check_adapter, payload_bytes, project, refactor, stack, update_norm
+from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS, flexlora, fresh_adapter, stack_flora
 from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads
 
 
@@ -27,18 +28,26 @@ class RunConfig:
     staleness_power: float = 1.0
 
     def __post_init__(self) -> None:
-        if self.method not in ("fedit", "dense", "compact"):
+        if self.method not in FEDERATED_METHODS:
             raise ValueError(f"unknown aggregation method: {self.method}")
         if self.outages not in OUTAGE_PATTERNS or not 0 <= self.dropout_rate <= 1:
             raise ValueError("invalid outage pattern or probability")
         if self.seed < 0 or self.ticks < 1 or not 1 <= self.global_rank <= 16:
             raise ValueError("invalid seed, ticks or global rank")
-        if self.method != "fedit" and self.global_rank != 16:
+        if self.fixed_rank is None and self.global_rank != 16:
             raise ValueError("mixed-rank clients require server rank 16")
         if self.buffer_size < 1 or min(self.max_wait, self.max_age, self.example_cap) < 0:
             raise ValueError("invalid buffer bounds")
         if any(not isfinite(value) or value < 0 for value in (self.clip_norm, self.staleness_power)):
             raise ValueError("invalid clipping or staleness setting")
+
+    @property
+    def fixed_rank(self) -> int | None:
+        return self.global_rank if self.method in FIXED_RANK_METHODS else None
+
+    @property
+    def synchronous(self) -> bool:
+        return self.method in ROUND_METHODS
 
 
 @dataclass(frozen=True)
@@ -47,6 +56,25 @@ class Job:
     tick: int
     version: int
     initial: Adapter
+    method: str = "compact"
+    backbone_delta: Adapter | None = None
+
+    def validate(self, trained: Adapter) -> None:
+        check_adapter(trained, self.initial)
+        if self.method == "ffa-lora" and any(
+            not np.array_equal(trained[name].a, factors.a) for name, factors in self.initial.items()
+        ):
+            raise ValueError("FFA-LoRA client changed a frozen A factor")
+
+    def upload_bytes(self, trained: Adapter) -> int:
+        if self.method == "ffa-lora":
+            return sum(factors.b.nbytes for factors in trained.values())
+        return payload_bytes(trained)
+
+    def download_bytes(self) -> int:
+        if self.method == "flora":
+            return payload_bytes(self.backbone_delta) if self.backbone_delta is not None else 0
+        return self.upload_bytes(self.initial)
 
 
 @dataclass(frozen=True)
@@ -74,14 +102,19 @@ def apply_updates(
     *,
     policy_log: dict[int, dict[str, float]] | None = None,
 ) -> Adapter:
-    if config.method == "fedit":
+    if config.synchronous:
         total = sum(reply.job.profile.examples for reply in replies)
+        clients = [(reply.job.profile.examples / total, reply.trained) for reply in replies]
+        if config.method == "flora":
+            return stack_flora(current if version else None, clients)
+        if config.method == "flexlora":
+            return flexlora(clients, config.global_rank)
         return {
             name: Factors(
-                sum(reply.trained[name].a * (reply.job.profile.examples / total) for reply in replies),
-                sum(reply.trained[name].b * (reply.job.profile.examples / total) for reply in replies),
+                factors.a if config.method == "ffa-lora" else sum(weight * adapter[name].a for weight, adapter in clients),
+                sum(weight * adapter[name].b for weight, adapter in clients),
             )
-            for name in current
+            for name, factors in current.items()
         }
 
     counts = [reply.job.profile.examples for reply in replies]
@@ -131,7 +164,10 @@ class UpdateBuffer:
         self._replies: dict[int, Reply] = {}
 
     def job(self, profile: Profile, tick: int) -> Job:
-        return Job(profile, tick, self.version, project(self.current, profile.rank))
+        if self.config.method == "flora":
+            initial = fresh_adapter(self.current, profile.rank, self.config.seed, tick, profile.client_id)
+            return Job(profile, tick, self.version, initial, "flora", self.current if self.version else None)
+        return Job(profile, tick, self.version, project(self.current, profile.rank), self.config.method)
 
     def has_client(self, client_id: int) -> bool:
         return client_id in self._replies
@@ -155,7 +191,7 @@ class UpdateBuffer:
         policy_log: dict[int, dict[str, float]] | None = None,
     ) -> dict[int, int]:
         ready = (
-            force or self.config.method == "fedit" or len(self._replies) >= self.config.buffer_size
+            force or self.config.synchronous or len(self._replies) >= self.config.buffer_size
             or now - self._opened_at >= self.max_wait
         )
         if not self._replies or not ready:
@@ -179,11 +215,10 @@ def simulate(
     evaluate_on_commit: bool = True,
     record_policy: bool = False,
 ) -> Iterator[dict]:
-    fixed_rank = config.global_rank if config.method == "fedit" else None
     if profiles is None:
-        profiles = device_profiles(fixed_rank=fixed_rank)
+        profiles = device_profiles(fixed_rank=config.fixed_rank)
     lost = lost_uploads(profiles, config.ticks, config.outages, config.dropout_rate, config.seed)
-    max_delay = max(profile.delay_ticks for profile in profiles) if fixed_rank is None else 0
+    max_delay = 0 if config.synchronous else max(profile.delay_ticks for profile in profiles)
     arrivals: dict[int, list[Reply]] = defaultdict(list)
     buffer = UpdateBuffer(config, initial, config.max_wait)
     yield {"tick": -1, "version": buffer.version, **evaluate(initial)}
@@ -206,11 +241,11 @@ def simulate(
                 dropped.append(client_id)
                 continue
             try:
-                check_adapter(adapter, job.initial)
+                job.validate(adapter)
             except ValueError:
                 invalid.append(client_id)
                 continue
-            delay = job.profile.delay_ticks if fixed_rank is None else 0
+            delay = 0 if config.synchronous else job.profile.delay_ticks
             arrivals[tick + delay].append(Reply(job, adapter))
 
         ready = arrivals.pop(tick, [])
@@ -243,9 +278,12 @@ def simulate(
             "input_tokens": sum(result.input_tokens for result in trained.values()),
             "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
             "adapter_upload_bytes": sum(
-                payload_bytes(result.adapter)
+                jobs[client].upload_bytes(result.adapter)
                 for client, result in trained.items()
                 if client not in dropped
             ),
+            **({
+                "adapter_download_bytes": sum(job.download_bytes() for job in jobs.values())
+            } if config.method in ("ffa-lora", "flora", "flexlora") else {}),
             **metrics,
         }

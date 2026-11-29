@@ -51,18 +51,18 @@ def update_norm(adapter: Adapter) -> float:
     return float(np.sqrt(sum(np.sum(_qr_core(factors)[1] ** 2) for factors in adapter.values())))
 
 
-def refactor(factors: Factors, rank: int, *, compact: bool) -> Factors:
-    if compact:
-        left, core, right = _qr_core(factors)
-        u, singular, vt = np.linalg.svd(core, full_matrices=False)
-        u, vt = left @ u[:, :rank], vt[:rank] @ right.T
-    else:
-        dense = factors.b.astype(np.float64) @ factors.a.astype(np.float64)
-        u, singular, vt = np.linalg.svd(dense, full_matrices=False)
-        u, vt = u[:, :rank], vt[:rank]
+def factorize_dense(dense: NDArray[np.float64], rank: int) -> Factors:
+    u, singular, vt = np.linalg.svd(dense, full_matrices=False)
+    # Keep A nonzero even along zero singular directions so clients can train B.
+    return Factors(vt[:rank].astype(np.float32), (u[:, :rank] * singular[:rank]).astype(np.float32))
 
-    # Keep right singular vectors in A even when singular values are zero.
-    # A nonzero A lets a client train B along those directions.
+
+def refactor(factors: Factors, rank: int, *, compact: bool) -> Factors:
+    if not compact:
+        return factorize_dense(factors.b.astype(np.float64) @ factors.a.astype(np.float64), rank)
+    left, core, right = _qr_core(factors)
+    u, singular, vt = np.linalg.svd(core, full_matrices=False)
+    u, vt = left @ u[:, :rank], vt[:rank] @ right.T
     return Factors(vt.astype(np.float32), (u * singular[:rank]).astype(np.float32))
 
 
