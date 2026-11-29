@@ -3,6 +3,7 @@
 import argparse
 import json
 from dataclasses import asdict
+from math import isclose
 from pathlib import Path
 
 from .dropout_report import METRICS, _mean_by_client, _read_run, _stats, paired_perplexity
@@ -19,8 +20,18 @@ def summarize(directory: Path) -> dict:
         expected = sweep_configs(seed, reference["ticks"], reference["example_cap"], reference["clip_norm"])
         if configs != {name: asdict(config) for name, config in expected.items()}:
             raise ValueError(f"seed {seed} does not match the sweep configuration")
+        reference_run = _read_run(directory / f"seed{seed}-zero.jsonl", configs["zero"])
+        runs.setdefault("zero", {})[seed] = reference_run
         for name, config in configs.items():
-            runs.setdefault(name, {})[seed] = _read_run(directory / f"seed{seed}-{name}.jsonl", config)
+            if name == "zero":
+                continue
+            run = _read_run(directory / f"seed{seed}-{name}.jsonl", config)
+            if run["supervised_tokens"] != reference_run["supervised_tokens"] or any(
+                not isclose(run["initial"][metric], reference_run["initial"][metric], rel_tol=1e-6)
+                for metric in METRICS
+            ):
+                raise ValueError(f"unmatched initial model or training budget for seed {seed}, {name}")
+            runs.setdefault(name, {})[seed] = run
 
     conditions = {}
     for name, entries in runs.items():

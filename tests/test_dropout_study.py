@@ -80,6 +80,12 @@ class DropoutStudyTests(unittest.TestCase):
                 list(map(json.loads, source.read_text().splitlines())),
                 list(map(json.loads, target.read_text().splitlines())),
             )
+            variant = directory / f"seed{seed}-bursty-50.jsonl"
+            changed = list(map(json.loads, variant.read_text().splitlines()))
+            changed[1]["supervised_tokens"] += 1
+            variant.write_text("\n".join(map(json.dumps, changed)), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unmatched initial model or training budget"):
+                summarize_sweep(directory)
 
     def test_paired_ablations_reuse_uploads_and_record_policy_effects(self):
         seed = 17
