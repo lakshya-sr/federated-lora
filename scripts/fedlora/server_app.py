@@ -8,6 +8,7 @@ from flwr.app import Context
 from flwr.serverapp import Grid, ServerApp
 
 from .backends import get_backend
+from .baselines import FIXED_RANK_METHODS
 from .flower_live import LiveSettings, run_live
 from .flower_records import read_training_result, train_message
 from .profiles import device_profiles
@@ -31,7 +32,7 @@ def main(grid: Grid, context: Context) -> None:
         method=method,
         outages=str(options["outages"]),
         dropout_rate=float(options["dropout-rate"]),
-        global_rank=8 if method == "fedit" else 16,
+        global_rank=8 if method in FIXED_RANK_METHODS else 16,
         buffer_size=int(options["buffer-size"]),
         max_age=int(options["max-staleness"]),
         example_cap=int(options["example-cap"]),
@@ -47,7 +48,7 @@ def main(grid: Grid, context: Context) -> None:
         learning_rate=float(options["learning-rate"]),
     )
     profiles = device_profiles(
-        fixed_rank=config.global_rank if method == "fedit" else None,
+        fixed_rank=config.fixed_rank,
         counts=backend.counts,
     )
     nodes = sorted(grid.get_node_ids())

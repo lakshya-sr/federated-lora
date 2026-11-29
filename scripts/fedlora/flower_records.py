@@ -1,20 +1,39 @@
 """Serialize only adapter factors and the metadata needed for a training task."""
 
+from hashlib import sha256
+
 from flwr.app import Array, ArrayRecord, ConfigRecord, Message, RecordDict
 
 from .adapters import Adapter, Factors
 from .simulation import Job, TrainingResult
 
 
-def encode_adapter(adapter: Adapter) -> ArrayRecord:
+def a_digest(adapter: Adapter) -> str:
+    digest = sha256()
+    for name, pair in sorted(adapter.items()):
+        digest.update(name.encode("utf-8"))
+        digest.update(pair.a.astype("<f4", copy=False).tobytes())
+    return digest.hexdigest()
+
+
+def encode_adapter(adapter: Adapter, *, only_b: bool = False) -> ArrayRecord:
     return ArrayRecord({
         f"{name}:{factor}": Array.from_numpy_ndarray(value)
         for name, pair in adapter.items()
         for factor, value in (("a", pair.a), ("b", pair.b))
+        if not only_b or factor == "b"
     })
 
 
-def decode_adapter(record: ArrayRecord) -> Adapter:
+def decode_adapter(record: ArrayRecord, shared_a: Adapter | None = None) -> Adapter:
+    if shared_a is not None:
+        expected = {f"{name}:b" for name in shared_a}
+        if set(record) != expected:
+            raise ValueError("FFA-LoRA replies and requests must carry exactly the B factors")
+        return {
+            name: Factors(pair.a, record[f"{name}:b"].numpy().astype("float32"))
+            for name, pair in shared_a.items()
+        }
     pairs = {}
     for key, value in record.items():
         name, factor = key.rsplit(":", 1)
@@ -29,7 +48,6 @@ def train_message(
     node: int, job: Job, *, ttl: float | None = None, reply_delay: float = 0.0
 ) -> Message:
     request = RecordDict({
-        "adapter": encode_adapter(job.initial),
         "job": ConfigRecord({
             "client-id": job.profile.client_id,
             "tick": job.tick,
@@ -38,8 +56,16 @@ def train_message(
             "steps": job.profile.steps,
             "examples": job.profile.examples,
             "reply-delay": reply_delay,
+            "method": job.method,
         }),
     })
+    if job.method == "flora":
+        if job.backbone_delta is not None:
+            request["backbone-delta"] = encode_adapter(job.backbone_delta)
+    else:
+        request["adapter"] = encode_adapter(job.initial, only_b=job.method == "ffa-lora")
+        if job.method == "ffa-lora":
+            request.config_records["job"]["shared-a-digest"] = a_digest(job.initial)
     return Message(request, node, "train", ttl=ttl, group_id=str(job.tick))
 
 
@@ -52,7 +78,10 @@ def read_training_result(response: Message, job: Job) -> TrainingResult:
     if not 0 <= supervised_tokens <= input_tokens:
         raise ValueError("invalid training token counts")
     return TrainingResult(
-        decode_adapter(response.content.array_records["adapter"]),
+        decode_adapter(
+            response.content.array_records["adapter"],
+            shared_a=job.initial if job.method == "ffa-lora" else None,
+        ),
         input_tokens,
         supervised_tokens,
     )

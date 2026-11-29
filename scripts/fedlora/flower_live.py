@@ -8,7 +8,7 @@ from time import monotonic, sleep
 
 from flwr.serverapp import Grid
 
-from .adapters import Adapter, check_adapter, payload_bytes
+from .adapters import Adapter, payload_bytes
 from .flower_records import read_training_result, train_message
 from .profiles import Profile
 from .simulation import Evaluate, Job, Reply, RunConfig, UpdateBuffer
@@ -48,7 +48,7 @@ def run_live(
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
 ) -> Iterator[dict]:
-    if config.method == "fedit":
+    if config.synchronous:
         raise ValueError("live transport requires a versioned SVD aggregation method")
     buffer = UpdateBuffer(config, initial, settings.buffer_wait)
     pending: dict[str, Pending] = {}
@@ -83,7 +83,7 @@ def run_live(
                 continue
             try:
                 result = read_training_result(message, task.job)
-                check_adapter(result.adapter, task.job.initial)
+                task.job.validate(result.adapter)
             except (KeyError, TypeError, ValueError) as error:
                 yield result_event(task, "invalid", now, reason=str(error))
                 continue

@@ -24,6 +24,11 @@ class OptionalIntegrationTests(unittest.TestCase):
         np.testing.assert_array_equal(result["projection"].a, original["projection"].a)
         np.testing.assert_array_equal(result["projection"].b, original["projection"].b)
 
+        b_only = encode_adapter(original, only_b=True)
+        self.assertEqual(list(b_only), ["projection:b"])
+        result = decode_adapter(b_only, shared_a=original)
+        np.testing.assert_array_equal(result["projection"].a, original["projection"].a)
+
     @unittest.skipUnless(
         all(find_spec(module) for module in ("torch", "transformers", "peft")),
         "requires the training extra",
@@ -39,6 +44,35 @@ class OptionalIntegrationTests(unittest.TestCase):
         self.assertTrue(any(np.count_nonzero(layer.b) for layer in trained.adapter.values()))
         self.assertTrue(np.isfinite(backend.evaluate(trained.adapter)["synthetic_loss"]))
         self.assertGreater(trained.supervised_tokens, 0)
+
+    @unittest.skipUnless(
+        all(find_spec(module) for module in ("torch", "transformers", "peft")),
+        "requires the training extra",
+    )
+    def test_tiny_peft_freezes_a_and_merges_flora_backbone(self):
+        import torch
+
+        from fedlora.language_model import LanguageModel, _load_adapter, _merge_backbone_delta
+
+        backend = LanguageModel("gpt-neo", 17)
+        profile = device_profiles()[-1]
+        initial = backend.initial_adapter(profile.rank)
+        job = Job(profile, 0, 0, initial, "ffa-lora")
+        trained = backend.train(job).adapter
+        job.validate(trained)
+        self.assertTrue(any(np.count_nonzero(pair.b) for pair in trained.values()))
+
+        applied_as_adapter = backend._build(profile.rank).eval()
+        applied_to_backbone = backend._build(profile.rank).eval()
+        _load_adapter(applied_as_adapter, trained)
+        _merge_backbone_delta(applied_to_backbone, trained)
+        input_ids = torch.tensor([[3, 8, 15, 23]])
+        with torch.inference_mode():
+            torch.testing.assert_close(
+                applied_to_backbone(input_ids=input_ids).logits,
+                applied_as_adapter(input_ids=input_ids).logits,
+                atol=1e-6, rtol=1e-5,
+            )
 
     @unittest.skipUnless(
         all(find_spec(module) for module in ("torch", "transformers")),

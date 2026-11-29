@@ -5,6 +5,7 @@ import json
 from collections.abc import Sequence
 
 from .backends import get_backend
+from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS
 from .profiles import OUTAGE_PATTERNS, device_profiles
 from .simulation import Job, RunConfig, TrainingResult, simulate
 
@@ -12,7 +13,7 @@ from .simulation import Job, RunConfig, TrainingResult, simulate
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("fixture", "gpt-neo", "tinystories"), default="fixture")
-    parser.add_argument("--method", choices=("fedit", "dense", "compact", "central"), default="compact")
+    parser.add_argument("--method", choices=(*FEDERATED_METHODS, "central"), default="compact")
     parser.add_argument("--outages", choices=OUTAGE_PATTERNS, default="correlated")
     parser.add_argument("--dropout-rate", type=float, default=0.3)
     parser.add_argument("--ticks", type=int, default=8)
@@ -55,13 +56,13 @@ def main() -> None:
         method=args.method,
         outages=args.outages,
         dropout_rate=args.dropout_rate,
-        global_rank=8 if args.method == "fedit" else 16,
+        global_rank=8 if args.method in FIXED_RANK_METHODS else 16,
         example_cap=args.example_cap,
         clip_norm=args.clip_norm,
         staleness_power=args.staleness_power,
     )
     profiles = device_profiles(
-        fixed_rank=config.global_rank if args.method == "fedit" else None,
+        fixed_rank=config.fixed_rank,
         counts=backend.counts,
     )
 

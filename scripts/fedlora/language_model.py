@@ -23,8 +23,8 @@ SEQUENCE_LENGTH = 24
 BATCH_SIZE = 2
 
 
-def _check_parameter_limit(model: torch.nn.Module) -> None:
-    count = sum(parameter.numel() for parameter in model.parameters())
+def _check_parameter_limit(model: torch.nn.Module, stored_factors: int = 0) -> None:
+    count = sum(parameter.numel() for parameter in model.parameters()) + stored_factors
     if count >= PARAMETER_LIMIT:
         raise ValueError(f"model has {count:,} parameters; limit is <{PARAMETER_LIMIT:,}")
 
@@ -54,6 +54,17 @@ def _load_adapter(model: torch.nn.Module, adapter: Adapter) -> None:
     ):
         raise ValueError("dispatched adapter does not match the PEFT model")
     set_peft_model_state_dict(model, state)
+
+
+def _merge_backbone_delta(model: torch.nn.Module, adapter: Adapter) -> None:
+    stored = sum(pair.a.size + pair.b.size for pair in adapter.values())
+    _check_parameter_limit(model, stored)
+    with torch.no_grad():
+        for name, factors in adapter.items():
+            weight = model.get_submodule(name).get_base_layer().weight
+            if (factors.b.shape[0], factors.a.shape[1]) != weight.shape:
+                raise ValueError(f"backbone delta dimensions do not match {name}")
+            weight.add_((torch.from_numpy(factors.b) @ torch.from_numpy(factors.a)).to(weight.dtype))
 
 
 @dataclass(frozen=True)
@@ -149,7 +160,13 @@ class LanguageModel:
 
     def train(self, job: Job) -> TrainingResult:
         model = self._build(job.profile.rank)
+        if job.backbone_delta is not None:
+            _merge_backbone_delta(model, job.backbone_delta)
         _load_adapter(model, job.initial)
+        if job.method == "ffa-lora":
+            for name, parameter in model.named_parameters():
+                if ".lora_A." in name:
+                    parameter.requires_grad_(False)
         generator = torch.Generator().manual_seed(self.seed + 257 * job.tick + job.profile.client_id)
         if self.data is None:
             examples = self._tokens(job.profile.client_id, job.profile.examples)
