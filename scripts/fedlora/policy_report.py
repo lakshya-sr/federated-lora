@@ -188,6 +188,8 @@ def write_results(report: dict, directory: Path) -> None:
         "Per-seed and per-client values are included in the JSON.", "",
         "[Ablation chart](ablation.png) · [Metrics](summary.json)", "",
     ])
+    if (directory / "../clipping-study/results.md").is_file():
+        lines.extend(["[Clipping threshold selection and stress test](../clipping-study/results.md)", ""])
     (directory / "results.md").write_text("\n".join(lines), encoding="utf-8")
 
 

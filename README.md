@@ -253,6 +253,23 @@ report verifies the reference holdout scores, per-tick training token
 counts, accepted and dropped uploads, and logged policy coefficients.
 It reports full-holdout perplexity and cumulative leave-one-out influence.
 
+### Select and stress-test a clipping bound
+
+```sh
+python -m fedlora.clip_study --output outputs/clipping-study --phase tune
+python -m fedlora.clip_study --output outputs/clipping-study --phase stress
+python -m fedlora.clip_report outputs/clipping-study
+```
+
+The tuning phase runs bounds 1.0 and 2.0 at 30% capability-correlated
+dropout and reuses the 0.5 and clipping-off policy-ablation traces. It
+selects the finite bound with the lowest mean worst-client perplexity
+among candidates whose mean influence Gini is at most 0.02 above the 0.5
+reference. The stress phase records that selection before running it and
+0.5 at 50% dropout. It uses independent outage seeds on the same Dolly
+splits. The runner verifies the split hashes and settings and can resume
+finished traces or exact local training batches.
+
 ### Reproduce the matched mixed-precision study
 
 ```sh

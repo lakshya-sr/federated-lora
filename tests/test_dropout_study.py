@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fedlora import fixture
+from fedlora.clip_study import choose_bound, schedule_seed
 from fedlora.dropout_report import summarize
 from fedlora.dropout_study import _reuse_run, study_configs, sweep_configs
 from fedlora.dropout_sweep_report import summarize as summarize_sweep
@@ -25,6 +26,49 @@ def evaluate_fixture(adapter, seed):
 
 
 class DropoutStudyTests(unittest.TestCase):
+    def test_clip_selection_minimizes_worst_client_perplexity_within_the_gini_budget(self):
+        conditions = {
+            bound: {"gini": {"mean": gini}, "final": {"worst_client_perplexity": {"mean": loss}}}
+            for bound, gini, loss in (
+                ("0.5", 0.387, 5400), ("1.0", 0.395, 4500), ("2.0", 0.410, 3800),
+                ("off", 0.390, 3600),
+            )
+        }
+        self.assertEqual(choose_bound(conditions), "1.0")
+
+    def test_independent_outage_seed_changes_the_schedule_without_changing_the_training_seed(self):
+        seed = 17
+        config = study_configs(seed, ticks=4, cap=20, clip=0.01)["correlated"]
+        profiles = device_profiles()
+
+        def train_batch(jobs):
+            return {
+                job.profile.client_id: TrainingResult(fixture.train(job, seed), 12, 8)
+                for job in jobs
+            }
+
+        initial = fixture.initial_adapter(seed, 16)
+        alternate_seed = schedule_seed(seed, "stress")
+
+        def run(outage_seed):
+            rows = list(simulate(
+                config, initial, train_batch, lambda adapter: evaluate_fixture(adapter, seed),
+                profiles=profiles, outage_seed=outage_seed,
+            ))
+            observed = {(row["tick"], client) for row in rows[1:] for client in row["dropped"]}
+            return rows, observed
+
+        original, original_drops = run(None)
+        stressed, stressed_drops = run(alternate_seed)
+        self.assertEqual(
+            stressed_drops, lost_uploads(profiles, config.ticks, config.outages, config.dropout_rate, alternate_seed),
+        )
+        self.assertNotEqual(stressed_drops, original_drops)
+        self.assertEqual(
+            [row["supervised_tokens"] for row in original[1:]],
+            [row["supervised_tokens"] for row in stressed[1:]],
+        )
+
     def test_training_resume_replays_only_the_same_dispatched_adapter(self):
         seed = 17
         profile = device_profiles()[-1]
