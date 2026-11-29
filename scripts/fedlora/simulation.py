@@ -7,7 +7,7 @@ from math import isfinite
 
 import numpy as np
 
-from .adapters import Adapter, Factors, check_adapter, project, refactor, stack, update_norm
+from .adapters import Adapter, Factors, check_adapter, payload_bytes, project, refactor, stack, update_norm
 from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads
 
 
@@ -119,6 +119,56 @@ def apply_updates(
     }
 
 
+class UpdateBuffer:
+    """Hold versioned client replies until a size or time limit triggers a commit."""
+
+    def __init__(self, config: RunConfig, initial: Adapter, max_wait: float) -> None:
+        self.config = config
+        self.current = initial
+        self.version = 0
+        self.max_wait = max_wait
+        self._opened_at = 0.0
+        self._replies: dict[int, Reply] = {}
+
+    def job(self, profile: Profile, tick: int) -> Job:
+        return Job(profile, tick, self.version, project(self.current, profile.rank))
+
+    def has_client(self, client_id: int) -> bool:
+        return client_id in self._replies
+
+    def offer(self, reply: Reply, now: float) -> str | None:
+        client_id = reply.job.profile.client_id
+        if self.version - reply.job.version > self.config.max_age:
+            return "expired"
+        if self.has_client(client_id):
+            return "repeated"
+        if not self._replies:
+            self._opened_at = now
+        self._replies[client_id] = reply
+        return None
+
+    def commit(
+        self,
+        now: float,
+        *,
+        force: bool = False,
+        policy_log: dict[int, dict[str, float]] | None = None,
+    ) -> dict[int, int]:
+        ready = (
+            force or self.config.method == "fedit" or len(self._replies) >= self.config.buffer_size
+            or now - self._opened_at >= self.max_wait
+        )
+        if not self._replies or not ready:
+            return {}
+        ages = {client: self.version - reply.job.version for client, reply in self._replies.items()}
+        self.current = apply_updates(
+            self.current, self.version, list(self._replies.values()), self.config, policy_log=policy_log
+        )
+        self._replies.clear()
+        self.version += 1
+        return ages
+
+
 def simulate(
     config: RunConfig,
     initial: Adapter,
@@ -135,16 +185,14 @@ def simulate(
     lost = lost_uploads(profiles, config.ticks, config.outages, config.dropout_rate, config.seed)
     max_delay = max(profile.delay_ticks for profile in profiles) if fixed_rank is None else 0
     arrivals: dict[int, list[Reply]] = defaultdict(list)
-    buffer: dict[int, Reply] = {}
-    opened_at = 0
-    current, version = initial, 0
-    yield {"tick": -1, "version": version, **evaluate(current)}
+    buffer = UpdateBuffer(config, initial, config.max_wait)
+    yield {"tick": -1, "version": buffer.version, **evaluate(initial)}
 
     for tick in range(config.ticks + max_delay):
         jobs = {}
         if tick < config.ticks:
             jobs = {
-                profile.client_id: Job(profile, tick, version, project(current, profile.rank))
+                profile.client_id: buffer.job(profile, tick)
                 for profile in profiles
             }
         trained = train_batch(list(jobs.values())) if jobs else {}
@@ -170,31 +218,21 @@ def simulate(
         expired = []
         for reply in ready:
             client_id = reply.job.profile.client_id
-            if version - reply.job.version > config.max_age:
+            reason = buffer.offer(reply, tick)
+            if reason == "expired":
                 expired.append(client_id)
-                continue
-            if client_id in buffer:
+            if reason == "repeated":
                 repeated.append(client_id)
-                continue
-            if not buffer:
-                opened_at = tick
-            buffer[client_id] = reply
 
-        accepted = {}
         policy_log = {} if record_policy else None
-        deadline = tick - opened_at >= config.max_wait
         last_tick = tick == config.ticks + max_delay - 1
-        if buffer and (fixed_rank or len(buffer) >= config.buffer_size or deadline or last_tick):
-            accepted = {client: version - reply.job.version for client, reply in buffer.items()}
-            current = apply_updates(current, version, list(buffer.values()), config, policy_log=policy_log)
-            buffer.clear()
-            version += 1
+        accepted = buffer.commit(tick, force=last_tick, policy_log=policy_log)
 
         should_evaluate = bool(accepted) if evaluate_on_commit else last_tick
-        metrics = evaluate(current) if should_evaluate else {}
+        metrics = evaluate(buffer.current) if should_evaluate else {}
         yield {
             "tick": tick,
-            "version": version,
+            "version": buffer.version,
             "accepted_ages": accepted,
             "dropped": dropped,
             "missing": missing,
@@ -205,10 +243,9 @@ def simulate(
             "input_tokens": sum(result.input_tokens for result in trained.values()),
             "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
             "adapter_upload_bytes": sum(
-                factors.a.nbytes + factors.b.nbytes
+                payload_bytes(result.adapter)
                 for client, result in trained.items()
                 if client not in dropped
-                for factors in result.adapter.values()
             ),
             **metrics,
         }

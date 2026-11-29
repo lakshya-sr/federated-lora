@@ -19,6 +19,10 @@ class Factors:
 Adapter = dict[str, Factors]
 
 
+def payload_bytes(adapter: Adapter) -> int:
+    return sum(factors.a.nbytes + factors.b.nbytes for factors in adapter.values())
+
+
 def project(adapter: Adapter, rank: int) -> Adapter:
     """Take a prefix of the server's ordered factors for client warm starts."""
     return {
