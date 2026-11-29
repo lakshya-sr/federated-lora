@@ -155,6 +155,8 @@ def main() -> None:
         )
         study = SeedStudy(backend, seed, args.ticks)
         for path, case in pending:
+            if path.exists():
+                continue
             started = perf_counter()
             print(f"Running {path.stem}", flush=True)
             _write_run(path, study.run(*case))

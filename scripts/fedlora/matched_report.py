@@ -221,7 +221,8 @@ def write_results(summary: dict, directory: Path) -> None:
     local = ", ".join(str(first[f"client_{i}_validation_examples"]) for i in range(5))
     lines = [
         "# Matched federated LoRA study", "",
-        f"TinyStories with a 2,049-token vocabulary, Dolly-15k, five clients, seeds {seeds}. "
+        f"TinyStories using the first and last pretrained blocks, a 2,049-token vocabulary, "
+        f"Dolly-15k, five clients, seeds {seeds}. "
         f"Each run used {settings['ticks']} training ticks, {settings['optimizer_steps_per_tick']} planned "
         f"optimizer steps per tick and FP32. Full validation used all {first['global_validation_examples']:,} "
         f"global examples and all client holdouts ({local} examples for the first seed).", "",
