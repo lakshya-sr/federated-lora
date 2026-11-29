@@ -266,7 +266,7 @@ def plot_cost(report: dict, path: Path) -> None:
         axis.set(title=title, ylabel=ylabel, xlabel="Client", xticks=range(5))
         axis.grid(axis="y", alpha=0.22)
         axis.spines[["top", "right"]].set_visible(False)
-    axes[0].legend(frameon=False, fontsize=8)
+    axes[-1].legend(loc="upper right", frameon=False, fontsize=8)
     settings = report["client_cost"]["settings"]
     fig.suptitle(f"Matched CPU client costs on Dolly seed {settings['seed']}")
     fig.supxlabel(f"Each bar comes from a fresh worker. Training time uses the median of {settings['samples']} identical jobs.",
