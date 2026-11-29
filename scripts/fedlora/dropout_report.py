@@ -156,7 +156,8 @@ def plot(report: dict, path: Path) -> None:
         axis.set_axisbelow(True)
         axis.grid(axis="y", alpha=0.22)
         axis.spines[["top", "right"]].set_visible(False)
-    fig.suptitle(f"Dropout and server policy pilot\nTinyStories-1M on Dolly-15k · {len(seeds)} seeds")
+    seed_label = "seed" if len(seeds) == 1 else "seeds"
+    fig.suptitle(f"Dropout and server policy pilot\nTinyStories-1M on Dolly-15k · {len(seeds)} {seed_label}")
     fig.supxlabel("Policy ablations use the 30% capability-correlated trace. Error bars show one sample SD.", fontsize=9)
     fig.savefig(path, dpi=180)
     plt.close(fig)
