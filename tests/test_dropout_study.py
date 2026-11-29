@@ -9,8 +9,10 @@ from fedlora.dropout_report import summarize
 from fedlora.dropout_study import _reuse_run, study_configs, sweep_configs
 from fedlora.dropout_sweep_report import summarize as summarize_sweep
 from fedlora.policy_report import _policies
-from fedlora.profiles import device_profiles, lost_uploads
-from fedlora.simulation import TrainingResult, simulate
+from fedlora.precision_report import _trace as read_precision_trace
+from fedlora.profiles import device_profiles, lost_uploads, precision_metadata
+from fedlora.simulation import Job, TrainingResult, simulate
+from fedlora.training_cache import cached_training
 
 
 def evaluate_fixture(adapter, seed):
@@ -23,6 +25,64 @@ def evaluate_fixture(adapter, seed):
 
 
 class DropoutStudyTests(unittest.TestCase):
+    def test_training_resume_replays_only_the_same_dispatched_adapter(self):
+        seed = 17
+        profile = device_profiles()[-1]
+        job = Job(profile, 0, 0, fixture.initial_adapter(seed, profile.rank))
+        calls = []
+
+        def train(job):
+            calls.append(job)
+            return TrainingResult(fixture.train(job, seed), 12, 8, 100)
+
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            original = cached_training(train, directory, "study")([job])[profile.client_id]
+            resumed = cached_training(train, directory, "study")([job])[profile.client_id]
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(resumed.supervised_tokens, original.supervised_tokens)
+            self.assertEqual(resumed.frozen_parameter_bytes, original.frozen_parameter_bytes)
+            self.assertEqual(
+                resumed.adapter["projection"].a.tobytes(), original.adapter["projection"].a.tobytes(),
+            )
+            self.assertEqual(
+                resumed.adapter["projection"].b.tobytes(), original.adapter["projection"].b.tobytes(),
+            )
+            changed = Job(profile, 0, 0, fixture.initial_adapter(seed + 1, profile.rank))
+            cached_training(train, directory, "study")([changed])
+            self.assertEqual(len(calls), 2)
+
+    def test_precision_trace_rejects_a_storage_change_between_ticks(self):
+        seed = 17
+        config = study_configs(seed, ticks=2, cap=20, clip=0.01)["zero"]
+        profiles = device_profiles(precision_profile="mixed")
+        expected = precision_metadata(profiles)["client_precision"]
+
+        def train_batch(jobs):
+            return {
+                job.profile.client_id: TrainingResult(
+                    fixture.train(job, seed),
+                    frozen_parameter_bytes=10 if job.profile.precision == "nf4" else 20,
+                )
+                for job in jobs
+            }
+
+        rows = list(simulate(
+            config, fixture.initial_adapter(seed, 16), train_batch,
+            lambda adapter: evaluate_fixture(adapter, seed), profiles=profiles,
+            time_aggregation=True,
+        ))
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "mixed.jsonl"
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            _, storage = read_precision_trace(path, expected, config.ticks)
+            self.assertEqual(storage["4"], 10)
+
+            rows[2]["frozen_parameter_bytes_by_client"][4] = 20
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "inconsistent frozen parameter storage"):
+                read_precision_trace(path, expected, config.ticks)
+
     def test_policy_validator_rejects_weights_that_disagree_with_the_config(self):
         seed = 17
         config = study_configs(seed, ticks=4, cap=20, clip=0.01)["correlated"]

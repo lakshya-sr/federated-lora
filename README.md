@@ -253,6 +253,37 @@ report verifies the reference holdout scores, per-tick training token
 counts, accepted and dropped uploads, and logged policy coefficients.
 It reports full-holdout perplexity and cumulative leave-one-out influence.
 
+### Reproduce the matched mixed-precision study
+
+```sh
+python -m pip install -e './scripts[training,low-precision,report]'
+python -m fedlora.precision_study --output outputs/matched-precision
+python -m fedlora.precision_study --suite baselines --output outputs/matched-precision/baselines
+python -m fedlora.precision_cost --output outputs/matched-precision/client-cost.json
+python -m fedlora.precision_report outputs/matched-precision
+```
+
+The study combines the FP32 compact-SVD traces from `outputs/matched-fp32`
+with new FP16 and mixed FP16/NF4 runs on the same seeds. It uses the same
+ranks, local training budget, and 0% and 30% capability-correlated upload
+loss schedules. Final perplexity uses the complete holdouts with FP32
+server evaluation. Finished training traces and individual cost
+measurements resume when the commands are repeated.
+
+Incomplete training traces reuse completed local batches when the
+dispatched adapters, model settings, trainer implementation, and package
+versions match.
+
+Run the cost command after the training workers finish. By default it uses
+the first matched split and repeats the same local job three times in a
+fresh single-threaded process for each client and applicable precision.
+The report shows median training time, process peak RSS, and frozen
+parameter storage measured separately.
+
+The baseline suite also runs FedIT, FFA-LoRA, FLoRA, and FlexLoRA under
+mixed precision and the 30% capability-correlated trace. The report compares
+all five federated methods to their matched FP32 references.
+
 ## Run the five-node demo
 
 ```sh
