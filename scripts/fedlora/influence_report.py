@@ -56,7 +56,10 @@ def summarize(directory: Path) -> dict:
         traces = {}
         for name in CONDITIONS:
             path = directory / f"seed{seed}-{name}.jsonl"
-            outcome = _read_run(path, settings["runs"][str(seed)][name])
+            outcome = _read_run(
+                path, settings["runs"][str(seed)][name],
+                precision_profile=settings.get("precision_profile", "fp32"),
+            )
             measured, trace = _measurements(path)
             traces[name] = trace
             runs[name][seed] = {**measured, **outcome["final"]}

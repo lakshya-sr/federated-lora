@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .backends import get_backend
-from .profiles import device_profiles
+from .profiles import PRECISION_PROFILES, device_profiles
 from .simulation import RunConfig, simulate
 
 
@@ -68,7 +68,7 @@ def _write_run(path: Path, rows) -> None:
 
 
 def _reuse_run(source: Path, path: Path, settings: dict, previous: dict, seed: int, name: str) -> bool:
-    shared_fields = ("model", "max_length", "eval_max_examples", "evaluate_on_commit", "measure")
+    shared_fields = ("model", "max_length", "eval_max_examples", "evaluate_on_commit", "measure", "precision_profile")
     if any(settings.get(key) != previous.get(key) for key in shared_fields):
         return False
     seed_key = str(seed)
@@ -84,7 +84,7 @@ def _reuse_run(source: Path, path: Path, settings: dict, previous: dict, seed: i
 
     from .dropout_report import _read_run
 
-    _read_run(source, config)
+    _read_run(source, config, precision_profile=settings.get("precision_profile", "fp32"))
     _write_run(path, (json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()))
     return True
 
@@ -103,6 +103,7 @@ def run_study(
     measure: bool = False,
     sweep: bool = False,
     reuse: tuple[Path, ...] = (),
+    precision_profile: str = "fp32",
 ) -> None:
     directories = {seed: (data / f"dolly-seed{seed}").resolve() for seed in seeds}
     build_configs = sweep_configs if sweep else study_configs
@@ -119,6 +120,7 @@ def run_study(
         "eval_max_examples": eval_max_examples,
         "evaluate_on_commit": False,
         **({"measure": True} if measure else {}),
+        **({"precision_profile": precision_profile} if precision_profile != "fp32" else {}),
         **({"burst_schedule": "contiguous-up-to-three"} if sweep else {}),
         "seeds": seeds,
         "split_manifest_sha256": {
@@ -160,7 +162,7 @@ def run_study(
             "tinystories", seed, dataset_dir=str(directories[seed]),
             max_length=max_length, eval_max_examples=eval_max_examples,
         )
-        profiles = device_profiles(counts=backend.counts)
+        profiles = device_profiles(counts=backend.counts, precision_profile=precision_profile)
         initial = backend.initial_adapter(16)
         initial_metrics = backend.evaluate(initial)
 
@@ -195,6 +197,7 @@ def main() -> None:
     modes.add_argument("--sweep", action="store_true", help="compare all three outage patterns and rates")
     parser.add_argument("--reuse", type=Path, action="append", default=[], help="reuse matching runs from this study")
     parser.add_argument("--measure", action="store_true", help="record influence, timing and download bytes")
+    parser.add_argument("--precision-profile", choices=PRECISION_PROFILES, default="fp32")
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or any(seed < 0 for seed in args.seeds):
         parser.error("--seeds must contain distinct non-negative values")
@@ -206,7 +209,7 @@ def main() -> None:
         args.dataset_root, args.output, args.seeds, args.ticks, args.max_length,
         args.eval_max_examples, args.example_cap, args.clip_norm,
         conditions=tuple(args.conditions) if args.conditions else None, measure=args.measure,
-        sweep=args.sweep, reuse=tuple(args.reuse),
+        sweep=args.sweep, reuse=tuple(args.reuse), precision_profile=args.precision_profile,
     )
 
 

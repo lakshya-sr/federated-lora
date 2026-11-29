@@ -86,6 +86,26 @@ the same synthetic task. Both reject a total parameter count of 5M or more.
 With a local Flower runtime configured to use its preinstalled dependencies,
 select either with a config override such as `--run-config 'model="gpt-neo"'`.
 
+### Vary frozen-weight precision by client
+
+```sh
+python -m pip install -e './scripts[training,low-precision]'
+python -m fedlora.run --model gpt-neo --precision-profile mixed --ticks 2 --outages none
+```
+
+The default `fp32` profile uses FP32 throughout. With `fp16`, all five
+clients store frozen base weights in FP16. With `mixed`, clients 0–2 use
+FP16 and clients 3–4 use bitsandbytes NF4 for their frozen linear weights.
+The NF4 clients keep embeddings, the tied language-model head, biases,
+and normalization parameters in FP16. LoRA factors, aggregation, and server
+evaluation stay in FP32. [bitsandbytes NF4 documentation](https://huggingface.co/docs/bitsandbytes/en/reference/nn/linear4bit)
+
+For Flower, pass `--run-config 'model="gpt-neo" precision-profile="mixed"'`
+to the five-node command. The initial record lists each client's precision.
+Low-precision training rows show frozen parameter bytes by client. The byte
+counts cover stored parameter tensors and exclude quantization metadata,
+activations, optimizer state, and runtime overhead.
+
 ## Run the Dolly-15k comparison
 
 Activate the project environment and install the training extra first. Set
@@ -251,3 +271,7 @@ workers use the same trained replies, server rank, and policy settings for
 each pair. They report peak RSS, wall and CPU time, and the size of the
 matrix passed to SVD. The default benchmark uses one warm-up and 30 timed
 repetitions for each method and cohort.
+
+Pass `--precision-profile fp16` or `--precision-profile mixed` to the study or
+the system profiler to compare precision with identical device ranks and
+local step budgets.

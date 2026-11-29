@@ -17,7 +17,7 @@ import numpy as np
 from .adapters import Adapter, project
 from .backends import get_backend
 from .influence import adapter_distance
-from .profiles import device_profiles
+from .profiles import PRECISION_PROFILES, device_profiles
 from .simulation import Job, Reply, RunConfig, apply_updates
 
 
@@ -52,10 +52,12 @@ def _isolated(task, *args):
     return result
 
 
-def _profile_client(dataset: str, seed: int, client: int, length: int) -> tuple[Adapter, Reply, dict]:
+def _profile_client(
+    dataset: str, seed: int, client: int, length: int, precision_profile: str,
+) -> tuple[Adapter, Reply, dict]:
     started = perf_counter()
     backend = get_backend("tinystories", seed, dataset_dir=dataset, max_length=length)
-    profiles = device_profiles(counts=backend.counts)
+    profiles = device_profiles(counts=backend.counts, precision_profile=precision_profile)
     profile = profiles[client]
     initial = backend.initial_adapter(16)
     job = Job(profile, 0, 0, project(initial, profile.rank))
@@ -65,6 +67,8 @@ def _profile_client(dataset: str, seed: int, client: int, length: int) -> tuple[
     job.validate(trained.adapter)
     return initial, Reply(job, trained.adapter), {
         "client": client, "rank": profile.rank, "steps": profile.steps,
+        "precision": profile.precision,
+        "frozen_parameter_bytes": trained.frozen_parameter_bytes,
         "training_examples": profile.examples,
         "setup_seconds": ready - started, "training_seconds": elapsed,
         "peak_process_rss_bytes": _peak_rss_bytes(),
@@ -97,12 +101,12 @@ def _profile_aggregation(method: str, initial: Adapter, replies: list[Reply], re
     }
 
 
-def profile(dataset: Path, seed: int, length: int, repeats: int) -> dict:
+def profile(dataset: Path, seed: int, length: int, repeats: int, precision_profile: str = "fp32") -> dict:
     clients, replies = [], []
     initial = None
     for client_id in range(len(device_profiles())):
         print(f"Profiling client {client_id}", flush=True)
-        template, reply, stats = _isolated(_profile_client, str(dataset), seed, client_id, length)
+        template, reply, stats = _isolated(_profile_client, str(dataset), seed, client_id, length, precision_profile)
         if initial is None:
             initial = template
         elif adapter_distance(initial, template) > 1e-7:
@@ -139,6 +143,7 @@ def profile(dataset: Path, seed: int, length: int, repeats: int) -> dict:
         }
     return {
         "model": "tinystories", "seed": seed, "max_length": length, "repeats": repeats,
+        "precision_profile": precision_profile,
         "threads": 1, "platform": platform.system(), "architecture": platform.machine(),
         "python": platform.python_version(), "numpy": np.__version__,
         "clients": clients, "aggregation": benchmarks,
@@ -152,12 +157,13 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--max-length", type=int, default=64)
     parser.add_argument("--repeats", type=int, default=30)
+    parser.add_argument("--precision-profile", choices=PRECISION_PROFILES, default="fp32")
     args = parser.parse_args()
     if args.seed < 0 or args.repeats < 1:
         parser.error("--seed must be non-negative and --repeats must be positive")
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[name] = "1"
-    result = profile(args.dataset_dir.resolve(), args.seed, args.max_length, args.repeats)
+    result = profile(args.dataset_dir.resolve(), args.seed, args.max_length, args.repeats, args.precision_profile)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 

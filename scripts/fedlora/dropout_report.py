@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import mean, stdev
 
 from .dropout_study import CONDITIONS
-from .profiles import device_profiles, lost_uploads
+from .profiles import device_profiles, lost_uploads, precision_metadata
 
 
 METRICS = ("global_perplexity", "worst_client_perplexity", "client_4_perplexity")
@@ -41,13 +41,17 @@ def paired_perplexity(compared: dict, reference: dict) -> dict:
     return results
 
 
-def _read_run(path: Path, config: dict) -> dict:
+def _read_run(path: Path, config: dict, *, precision_profile: str = "fp32") -> dict:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    profiles = device_profiles()
+    profiles = device_profiles(precision_profile=precision_profile)
     ticks = config["ticks"]
     end = ticks + max(profile.delay_ticks for profile in profiles)
     if [row["tick"] for row in rows] != list(range(-1, end)):
         raise ValueError(f"incomplete tick sequence in {path}")
+    planned_precision = precision_metadata(profiles)["client_precision"]
+    observed_precision = rows[0].get("client_precision")
+    if (observed_precision is not None or precision_profile != "fp32") and observed_precision != planned_precision:
+        raise ValueError(f"client precisions differ from the device profiles in {path}")
     if any(row.get("missing") or row.get("invalid") for row in rows):
         raise ValueError(f"training replies failed in {path}")
     observed = {(row["tick"], client) for row in rows for client in row.get("dropped", ())}
@@ -94,7 +98,10 @@ def summarize(directory: Path) -> dict:
     seeds = settings["seeds"]
     runs = {
         name: {
-            seed: _read_run(directory / f"seed{seed}-{name}.jsonl", settings["runs"][str(seed)][name])
+            seed: _read_run(
+                directory / f"seed{seed}-{name}.jsonl", settings["runs"][str(seed)][name],
+                precision_profile=settings.get("precision_profile", "fp32"),
+            )
             for seed in seeds
         }
         for name in CONDITIONS

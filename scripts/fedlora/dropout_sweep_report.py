@@ -13,6 +13,7 @@ from .dropout_study import SWEEP_PATTERNS, SWEEP_RATES, sweep_condition, sweep_c
 def summarize(directory: Path) -> dict:
     settings = json.loads((directory / "study.json").read_text(encoding="utf-8"))
     seeds = settings["seeds"]
+    precision_profile = settings.get("precision_profile", "fp32")
     reference = settings["runs"][str(seeds[0])]["zero"]
     runs: dict[str, dict] = {}
     for seed in seeds:
@@ -20,12 +21,14 @@ def summarize(directory: Path) -> dict:
         expected = sweep_configs(seed, reference["ticks"], reference["example_cap"], reference["clip_norm"])
         if configs != {name: asdict(config) for name, config in expected.items()}:
             raise ValueError(f"seed {seed} does not match the sweep configuration")
-        reference_run = _read_run(directory / f"seed{seed}-zero.jsonl", configs["zero"])
+        reference_run = _read_run(
+            directory / f"seed{seed}-zero.jsonl", configs["zero"], precision_profile=precision_profile,
+        )
         runs.setdefault("zero", {})[seed] = reference_run
         for name, config in configs.items():
             if name == "zero":
                 continue
-            run = _read_run(directory / f"seed{seed}-{name}.jsonl", config)
+            run = _read_run(directory / f"seed{seed}-{name}.jsonl", config, precision_profile=precision_profile)
             if run["supervised_tokens"] != reference_run["supervised_tokens"] or any(
                 not isclose(run["initial"][metric], reference_run["initial"][metric], rel_tol=1e-6)
                 for metric in METRICS
