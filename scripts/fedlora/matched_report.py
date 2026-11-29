@@ -225,21 +225,24 @@ def write_results(summary: dict, directory: Path) -> None:
         f"Each run used {settings['ticks']} training ticks, {settings['optimizer_steps_per_tick']} planned "
         f"optimizer steps per tick and FP32. Full validation used all {first['global_validation_examples']:,} "
         f"global examples and all client holdouts ({local} examples for the first seed).", "",
-        "| Method | Upload loss | Global perplexity | Worst-client perplexity | Upload KiB/tick | Target reached |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
+        "| Method | Upload loss | Global perplexity | Worst-client perplexity | Upload KiB/tick | Target reached | Ticks to target |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for method, condition in (("central", "pooled"), *((m, c) for m in METHODS for c in ("none", "correlated"))):
         case = summary["cases"]["central" if method == "central" else f"{method}-{condition}"]
         scores = [f"{case['final'][metric]['mean']:.1f} ± {case['final'][metric]['std']:.1f}" for metric in METRICS]
         loss = {"pooled": "Pooled", "none": "0%", "correlated": "30% correlated"}[condition]
+        target = case["ticks_to_target"]
+        ticks = f"{target['mean']:.1f} ± {target['std']:.1f}" if target else "—"
         lines.append(f"| {LABELS[method]} | {loss} | {' | '.join(scores)} | "
                      f"{case['uploaded_bytes_per_training_tick']['mean'] / 1024:.1f} | "
-                     f"{case['target_reached']}/{len(settings['seeds'])} |")
+                     f"{case['target_reached']}/{len(settings['seeds'])} | {ticks} |")
     lines.extend([
         "", f"Perplexity is mean ± sample SD across seeds. The target was a "
         f"{summary['target_nll_improvement']:.2f}-nat improvement over initial global response-token loss "
         f"on the {settings['eval_examples_per_split']}-example checkpoint subset. "
-        "The JSON records ticks and server updates to target for each seed.", "",
+        "Ticks to target use only seeds that reached it. The JSON records the first reaching tick and "
+        "server update for each seed.", "",
         "All federated arms processed the same number of supervised tokens on each tick within each seed. "
         "The round-based methods use common-rank or mixed-rank adapters according to their own rules and commit "
         "at the end of each round. Compact SVD applies the same seeded upload losses, uses delayed arrivals "
@@ -259,6 +262,8 @@ def write_results(summary: dict, directory: Path) -> None:
         lines.append(f"| {label} | {' | '.join(cells)} |")
     lines.extend(["", "The rank experiment uses zero dropout. Changes are paired to the flat run within each seed.",
                   "", "[Comparison chart](comparison.png) · [Rank-spread chart](rank-spread.png) · [Metrics](summary.json)", ""])
+    if (directory / "system-profile.json").is_file():
+        lines.extend(["[Client and server cost profile](system-profile.json)", ""])
     (directory / "results.md").write_text("\n".join(lines), encoding="utf-8")
 
 

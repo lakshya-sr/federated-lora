@@ -53,10 +53,10 @@ def _isolated(task, *args):
 
 
 def _profile_client(
-    dataset: str, seed: int, client: int, length: int, precision_profile: str,
+    dataset: str, seed: int, client: int, length: int, precision_profile: str, model: str,
 ) -> tuple[Adapter, Reply, dict]:
     started = perf_counter()
-    backend = get_backend("tinystories", seed, dataset_dir=dataset, max_length=length)
+    backend = get_backend(model, seed, dataset_dir=dataset, max_length=length)
     profiles = device_profiles(counts=backend.counts, precision_profile=precision_profile)
     profile = profiles[client]
     initial = backend.initial_adapter(16)
@@ -101,12 +101,17 @@ def _profile_aggregation(method: str, initial: Adapter, replies: list[Reply], re
     }
 
 
-def profile(dataset: Path, seed: int, length: int, repeats: int, precision_profile: str = "fp32") -> dict:
+def profile(
+    dataset: Path, seed: int, length: int, repeats: int, precision_profile: str = "fp32",
+    model: str = "tinystories",
+) -> dict:
     clients, replies = [], []
     initial = None
     for client_id in range(len(device_profiles())):
         print(f"Profiling client {client_id}", flush=True)
-        template, reply, stats = _isolated(_profile_client, str(dataset), seed, client_id, length, precision_profile)
+        template, reply, stats = _isolated(
+            _profile_client, str(dataset), seed, client_id, length, precision_profile, model,
+        )
         if initial is None:
             initial = template
         elif adapter_distance(initial, template) > 1e-7:
@@ -142,7 +147,7 @@ def profile(dataset: Path, seed: int, length: int, repeats: int, precision_profi
             "effective_adapter_distance": distance, "dense": dense_stats, "compact": compact_stats,
         }
     return {
-        "model": "tinystories", "seed": seed, "max_length": length, "repeats": repeats,
+        "model": model, "seed": seed, "max_length": length, "repeats": repeats,
         "precision_profile": precision_profile,
         "threads": 1, "platform": platform.system(), "architecture": platform.machine(),
         "python": platform.python_version(), "numpy": np.__version__,
@@ -153,6 +158,7 @@ def profile(dataset: Path, seed: int, length: int, repeats: int, precision_profi
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True)
+    parser.add_argument("--model", choices=("tinystories", "tinystories-2k"), default="tinystories")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--max-length", type=int, default=64)
@@ -163,7 +169,9 @@ def main() -> None:
         parser.error("--seed must be non-negative and --repeats must be positive")
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[name] = "1"
-    result = profile(args.dataset_dir.resolve(), args.seed, args.max_length, args.repeats, args.precision_profile)
+    result = profile(
+        args.dataset_dir.resolve(), args.seed, args.max_length, args.repeats, args.precision_profile, args.model,
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 

@@ -234,6 +234,11 @@ For parallel workers, use the same output directory and pass disjoint
 `--only-seeds` selections. The report checks split hashes, upload-loss traces,
 and full validation counts before producing the results table and charts.
 
+```sh
+python -m fedlora.system_profile --model tinystories-2k --max-length 48 \
+  --dataset-dir outputs/dolly-seed17 --output outputs/matched-fp32/system-profile.json
+```
+
 ## Run the five-node demo
 
 ```sh
