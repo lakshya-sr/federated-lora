@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "federated-lora"
+version = "0.1.0"
+description = "Five-client experiments for heterogeneous federated LoRA"
+requires-python = ">=3.11,<3.14"
+dependencies = ["flwr[simulation]==1.43.0", "numpy>=2.0.2,<3"]
+
+[project.optional-dependencies]
+training = ["torch>=2.6,<3", "transformers>=4.51,<5", "peft>=0.15,<1"]
+
+[tool.setuptools.packages.find]
+include = ["fedlora*"]
+
+[tool.flwr.app]
+publisher = "federated-lora"
+
+[tool.flwr.app.components]
+serverapp = "fedlora.server_app:app"
+clientapp = "fedlora.client_app:app"
+
+[tool.flwr.app.config]
+model = "fixture"
+method = "compact"
+outages = "correlated"
+dropout-rate = 0.3
+ticks = 8
+seed = 17
