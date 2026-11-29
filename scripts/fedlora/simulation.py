@@ -4,11 +4,13 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from math import isfinite
+from time import perf_counter
 
 import numpy as np
 
 from .adapters import Adapter, Factors, check_adapter, payload_bytes, project, refactor, stack, update_norm
 from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS, flexlora, fresh_adapter, stack_flora
+from .influence import CommitMeasurement, adapter_distance
 from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads
 
 
@@ -189,6 +191,7 @@ class UpdateBuffer:
         *,
         force: bool = False,
         policy_log: dict[int, dict[str, float]] | None = None,
+        measurement: CommitMeasurement | None = None,
     ) -> dict[int, int]:
         ready = (
             force or self.config.synchronous or len(self._replies) >= self.config.buffer_size
@@ -197,9 +200,19 @@ class UpdateBuffer:
         if not self._replies or not ready:
             return {}
         ages = {client: self.version - reply.job.version for client, reply in self._replies.items()}
-        self.current = apply_updates(
-            self.current, self.version, list(self._replies.values()), self.config, policy_log=policy_log
-        )
+        previous, replies = self.current, list(self._replies.values())
+        started = perf_counter() if measurement is not None else 0.0
+        published = apply_updates(previous, self.version, replies, self.config, policy_log=policy_log)
+        if measurement is not None:
+            elapsed = perf_counter() - started
+            omitted = {}
+            for index, reply in enumerate(replies):
+                retained = replies[:index] + replies[index + 1:]
+                counterfactual = apply_updates(previous, self.version, retained, self.config) if retained else previous
+                omitted[reply.job.profile.client_id] = adapter_distance(published, counterfactual)
+            measurement.aggregation_seconds = elapsed
+            measurement.leave_one_out = omitted
+        self.current = published
         self._replies.clear()
         self.version += 1
         return ages
@@ -214,6 +227,7 @@ def simulate(
     profiles: tuple[Profile, ...] | None = None,
     evaluate_on_commit: bool = True,
     record_policy: bool = False,
+    measure: bool = False,
 ) -> Iterator[dict]:
     if profiles is None:
         profiles = device_profiles(fixed_rank=config.fixed_rank)
@@ -221,6 +235,7 @@ def simulate(
     max_delay = 0 if config.synchronous else max(profile.delay_ticks for profile in profiles)
     arrivals: dict[int, list[Reply]] = defaultdict(list)
     buffer = UpdateBuffer(config, initial, config.max_wait)
+    influence = {profile.client_id: 0.0 for profile in profiles}
     yield {"tick": -1, "version": buffer.version, **evaluate(initial)}
 
     for tick in range(config.ticks + max_delay):
@@ -260,8 +275,9 @@ def simulate(
                 repeated.append(client_id)
 
         policy_log = {} if record_policy else None
+        measurement = CommitMeasurement() if measure else None
         last_tick = tick == config.ticks + max_delay - 1
-        accepted = buffer.commit(tick, force=last_tick, policy_log=policy_log)
+        accepted = buffer.commit(tick, force=last_tick, policy_log=policy_log, measurement=measurement)
 
         should_evaluate = bool(accepted) if evaluate_on_commit else last_tick
         metrics = evaluate(buffer.current) if should_evaluate else {}
@@ -275,6 +291,7 @@ def simulate(
             "expired": expired,
             "repeated": repeated,
             **({"update_policy": policy_log} if record_policy else {}),
+            **(measurement.record(influence) if measurement is not None and accepted else {}),
             "input_tokens": sum(result.input_tokens for result in trained.values()),
             "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
             "adapter_upload_bytes": sum(
@@ -284,6 +301,6 @@ def simulate(
             ),
             **({
                 "adapter_download_bytes": sum(job.download_bytes() for job in jobs.values())
-            } if config.method in ("ffa-lora", "flora", "flexlora") else {}),
+            } if measure or config.method in ("ffa-lora", "flora", "flexlora") else {}),
             **metrics,
         }

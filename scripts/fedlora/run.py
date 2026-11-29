@@ -21,6 +21,7 @@ def main() -> None:
     parser.add_argument("--example-cap", type=int, default=25)
     parser.add_argument("--clip-norm", type=float, default=1.0)
     parser.add_argument("--staleness-power", type=float, default=1.0)
+    parser.add_argument("--measure", action="store_true", help="record influence, timing and download bytes")
     parser.add_argument("--dataset-dir", default="", help="directory of prepared Dolly splits")
     parser.add_argument("--max-length", type=int, default=128)
     parser.add_argument("--eval-max-examples", type=int, default=64, help="per split, or zero for all")
@@ -70,7 +71,8 @@ def main() -> None:
         return {job.profile.client_id: backend.train(job) for job in jobs}
 
     for row in simulate(
-        config, backend.initial_adapter(config.global_rank), train_batch, backend.evaluate, profiles=profiles
+        config, backend.initial_adapter(config.global_rank), train_batch, backend.evaluate,
+        profiles=profiles, measure=args.measure,
     ):
         print(json.dumps(row, sort_keys=True), flush=True)
 

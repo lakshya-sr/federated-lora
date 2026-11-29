@@ -43,3 +43,4 @@ max-staleness = 2
 live-reply-timeout = 120.0
 live-buffer-wait = 1.0
 live-reply-delay = 0.0
+measure = false

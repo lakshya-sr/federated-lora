@@ -74,14 +74,15 @@ def main(grid: Grid, context: Context) -> None:
         return trained
 
     initial = backend.initial_adapter(config.global_rank)
+    measure = bool(options["measure"])
     if transport == "live":
         settings = LiveSettings(
             reply_timeout=float(options["live-reply-timeout"]),
             buffer_wait=float(options["live-buffer-wait"]),
             reply_delay=float(options["live-reply-delay"]),
         )
-        rows = run_live(grid, config, settings, roster, initial, backend.evaluate)
+        rows = run_live(grid, config, settings, roster, initial, backend.evaluate, measure=measure)
     else:
-        rows = simulate(config, initial, train_batch, backend.evaluate, profiles=profiles)
+        rows = simulate(config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure)
     for row in rows:
         print(json.dumps(row, sort_keys=True), flush=True)

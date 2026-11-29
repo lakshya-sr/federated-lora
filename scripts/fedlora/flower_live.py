@@ -10,6 +10,7 @@ from flwr.serverapp import Grid
 
 from .adapters import Adapter, payload_bytes
 from .flower_records import read_training_result, train_message
+from .influence import CommitMeasurement
 from .profiles import Profile
 from .simulation import Evaluate, Job, Reply, RunConfig, UpdateBuffer
 
@@ -45,6 +46,7 @@ def run_live(
     initial: Adapter,
     evaluate: Evaluate,
     *,
+    measure: bool = False,
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
 ) -> Iterator[dict]:
@@ -53,6 +55,7 @@ def run_live(
     buffer = UpdateBuffer(config, initial, settings.buffer_wait)
     pending: dict[str, Pending] = {}
     attempts = dict.fromkeys(nodes, 0)
+    influence = {profile.client_id: 0.0 for profile in nodes.values()}
     outcomes: Counter[str] = Counter()
     yield {"event": "initial", "version": 0, **evaluate(initial)}
 
@@ -102,11 +105,13 @@ def run_live(
 
         done = not pending and all(count >= config.ticks for count in attempts.values())
         policy_log: dict[int, dict[str, float]] = {}
-        accepted = buffer.commit(now, force=done, policy_log=policy_log)
+        measurement = CommitMeasurement() if measure else None
+        accepted = buffer.commit(now, force=done, policy_log=policy_log, measurement=measurement)
         if accepted:
             yield {
                 "event": "commit", "version": buffer.version, "accepted_ages": accepted,
                 "update_policy": policy_log,
+                **(measurement.record(influence) if measurement is not None else {}),
             }
         if done:
             break
