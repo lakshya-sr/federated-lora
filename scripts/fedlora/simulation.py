@@ -67,7 +67,12 @@ Evaluate = Callable[[Adapter], dict[str, float | int]]
 
 
 def apply_updates(
-    current: Adapter, version: int, replies: Sequence[Reply], config: RunConfig
+    current: Adapter,
+    version: int,
+    replies: Sequence[Reply],
+    config: RunConfig,
+    *,
+    policy_log: dict[int, dict[str, float]] | None = None,
 ) -> Adapter:
     if config.method == "fedit":
         total = sum(reply.job.profile.examples for reply in replies)
@@ -89,11 +94,19 @@ def apply_updates(
             name: stack([(1.0, reply.trained[name]), (-1.0, dispatched)])
             for name, dispatched in reply.job.initial.items()
         }
-        weight = (count / total) * (1 + version - reply.job.version) ** -config.staleness_power
-        if config.clip_norm:
-            norm = update_norm(delta)
-            if norm > config.clip_norm:
-                weight *= config.clip_norm / norm
+        base_weight = count / total
+        discount = (1 + version - reply.job.version) ** -config.staleness_power
+        norm = update_norm(delta) if config.clip_norm or policy_log is not None else 0.0
+        clip_factor = config.clip_norm / norm if 0 < config.clip_norm < norm else 1.0
+        weight = base_weight * discount * clip_factor
+        if policy_log is not None:
+            policy_log[reply.job.profile.client_id] = {
+                "base_weight": base_weight,
+                "staleness_factor": discount,
+                "clip_factor": clip_factor,
+                "update_norm": norm,
+                "effective_weight": weight,
+            }
         weighted_deltas.append((weight, delta))
 
     return {
@@ -113,6 +126,8 @@ def simulate(
     evaluate: Evaluate,
     *,
     profiles: tuple[Profile, ...] | None = None,
+    evaluate_on_commit: bool = True,
+    record_policy: bool = False,
 ) -> Iterator[dict]:
     fixed_rank = config.global_rank if config.method == "fedit" else None
     if profiles is None:
@@ -166,15 +181,17 @@ def simulate(
             buffer[client_id] = reply
 
         accepted = {}
+        policy_log = {} if record_policy else None
         deadline = tick - opened_at >= config.max_wait
         last_tick = tick == config.ticks + max_delay - 1
         if buffer and (fixed_rank or len(buffer) >= config.buffer_size or deadline or last_tick):
             accepted = {client: version - reply.job.version for client, reply in buffer.items()}
-            current = apply_updates(current, version, list(buffer.values()), config)
+            current = apply_updates(current, version, list(buffer.values()), config, policy_log=policy_log)
             buffer.clear()
             version += 1
 
-        metrics = evaluate(current) if accepted else {}
+        should_evaluate = bool(accepted) if evaluate_on_commit else last_tick
+        metrics = evaluate(current) if should_evaluate else {}
         yield {
             "tick": tick,
             "version": version,
@@ -184,6 +201,7 @@ def simulate(
             "invalid": invalid,
             "expired": expired,
             "repeated": repeated,
+            **({"update_policy": policy_log} if record_policy else {}),
             "input_tokens": sum(result.input_tokens for result in trained.values()),
             "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
             "adapter_upload_bytes": sum(
