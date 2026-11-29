@@ -58,14 +58,21 @@ def run_study(
     eval_max_examples: int,
     cap: int,
     clip: float,
+    *,
+    conditions: tuple[str, ...] = tuple(CONDITIONS),
+    measure: bool = False,
 ) -> None:
     directories = {seed: (data / f"dolly-seed{seed}").resolve() for seed in seeds}
-    configs = {seed: study_configs(seed, ticks, cap, clip) for seed in seeds}
+    configs = {
+        seed: {name: config for name, config in study_configs(seed, ticks, cap, clip).items() if name in conditions}
+        for seed in seeds
+    }
     settings = {
         "model": "tinystories",
         "max_length": max_length,
         "eval_max_examples": eval_max_examples,
         "evaluate_on_commit": False,
+        **({"measure": True} if measure else {}),
         "seeds": seeds,
         "split_manifest_sha256": {
             str(seed): sha256((directory / "splits.json").read_bytes()).hexdigest()
@@ -110,7 +117,7 @@ def run_study(
             path = output / f"seed{seed}-{name}.jsonl"
             rows = simulate(
                 config, initial, train_batch, evaluate, profiles=profiles,
-                evaluate_on_commit=False, record_policy=True,
+                evaluate_on_commit=False, record_policy=True, measure=measure,
             )
             _write_run(path, rows)
 
@@ -125,14 +132,19 @@ def main() -> None:
     parser.add_argument("--eval-max-examples", type=int, default=8, help="per split, or zero for all")
     parser.add_argument("--example-cap", type=int, default=3000)
     parser.add_argument("--clip-norm", type=float, default=0.5)
+    parser.add_argument("--conditions", nargs="+", choices=tuple(CONDITIONS), default=tuple(CONDITIONS))
+    parser.add_argument("--measure", action="store_true", help="record influence, timing and download bytes")
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or any(seed < 0 for seed in args.seeds):
         parser.error("--seeds must contain distinct non-negative values")
+    if len(set(args.conditions)) != len(args.conditions):
+        parser.error("--conditions must contain distinct conditions")
     if args.example_cap < 1 or args.clip_norm <= 0:
         parser.error("the reference condition requires an enabled example cap and clipping bound")
     run_study(
         args.dataset_root, args.output, args.seeds, args.ticks, args.max_length,
         args.eval_max_examples, args.example_cap, args.clip_norm,
+        conditions=tuple(args.conditions), measure=args.measure,
     )
 
 

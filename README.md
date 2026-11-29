@@ -203,3 +203,29 @@ drop and acceptance rates, stale and clipped update counts, and effective
 weight shares. These weight shares describe the aggregation coefficients;
 leave-one-out influence requires evaluating how each omission changes the
 global adapter.
+
+## Measure client influence and system cost
+
+```sh
+python -m fedlora.dropout_study --output outputs/influence-pilot \
+  --conditions correlated no-cap --measure
+python -m fedlora.influence_report outputs/influence-pilot
+python -m fedlora.system_profile --dataset-dir outputs/dolly-seed17 \
+  --output outputs/system-profile/summary.json
+```
+
+`--measure` enables commit measurements in the sequential runner. In Flower,
+set `measure=true` in either transport mode. For each accepted client the
+server repeats the aggregation with that client's reply omitted and measures
+the Frobenius distance between the two published adapters across layers.
+The counterfactual recomputes weights and rank truncation. The cumulative
+Gini includes all five clients, including those with zero accepted updates.
+The aggregation timer covers the published update. Evaluation and the
+leave-one-out computations run outside the timer.
+
+The system profiler measures each CPU client in a fresh process and reports
+peak process RSS, including the Python and PyTorch runtime. Its isolated SVD
+workers use the same trained replies, server rank, and policy settings for
+each pair. They report peak RSS, wall and CPU time, and the size of the
+matrix passed to SVD. The default benchmark uses one warm-up and 30 timed
+repetitions for each method and cohort.
