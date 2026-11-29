@@ -54,11 +54,20 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--only-seeds", nargs="+", type=int, help="run a subset of the reference seeds")
     parser.add_argument("--suite", choices=("compact", "baselines"), default="compact")
+    parser.add_argument("--only-methods", nargs="+", choices=METHODS, help="run a subset of the selected suite")
     args = parser.parse_args()
     matched, fingerprint = load_reference(args.reference, args.dataset_root)
     seeds = matched["seeds"]
     if args.only_seeds and not set(args.only_seeds).issubset(seeds):
         parser.error("--only-seeds must be drawn from the reference study")
+    cases = (
+        [("compact", condition, precision) for condition in CONDITIONS for precision in PRECISION_PROFILES[1:]]
+        if args.suite == "compact" else [(method, "correlated", "mixed") for method in BASELINES]
+    )
+    if args.only_methods:
+        if not set(args.only_methods).issubset({method for method, _, _ in cases}):
+            parser.error("--only-methods must be drawn from the selected suite")
+        cases = [case for case in cases if case[0] in args.only_methods]
     settings = precision_settings(args.reference, matched, fingerprint, args.suite)
     args.output.mkdir(parents=True, exist_ok=True)
     manifest = args.output / "study.json"
@@ -69,10 +78,6 @@ def main() -> None:
         _write_run(manifest, [settings])
 
     revision = None
-    cases = (
-        [("compact", condition, precision) for condition in CONDITIONS for precision in PRECISION_PROFILES[1:]]
-        if args.suite == "compact" else [(method, "correlated", "mixed") for method in BASELINES]
-    )
     for seed in args.only_seeds or seeds:
         pending = [
             (path, method, condition, precision)
