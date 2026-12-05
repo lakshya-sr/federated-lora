@@ -209,7 +209,7 @@ async function sendChat(event) {
       chatError(error.message);
     }
   } finally {
-    if (answer.trim()) chatHistory.push({ role: "user", text: prompt }, { role: "assistant", text: answer.trim() });
+    if (answer.trim()) chatHistory.push({ role: "user", text: prompt }, { role: "assistant", text: answer.trim().slice(0, 3000) });
     chatController = null;
     chatControls();
     scrollChat();

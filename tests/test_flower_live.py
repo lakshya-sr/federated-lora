@@ -10,7 +10,7 @@ from fedlora.simulation import Job, RunConfig
 
 @unittest.skipUnless(find_spec("flwr"), "requires Flower")
 class LiveTransportTests(unittest.TestCase):
-    def _run(self, *, ticks=1, max_age=2):
+    def _run(self, *, ticks=1, max_age=2, save_final=None):
         from flwr.app import ConfigRecord, RecordDict
         from flwr.supercore.task_identity import TaskIdentity
 
@@ -71,7 +71,7 @@ class LiveTransportTests(unittest.TestCase):
             return list(run_live(
                 FakeGrid(), config, LiveSettings(reply_timeout=1.3, buffer_wait=0.2), profiles,
                 fixture.initial_adapter(17, 16), lambda state: fixture.evaluate(state, 17),
-                clock=lambda: now, pause=pause,
+                clock=lambda: now, pause=pause, save_final=save_final,
             ))
 
     def test_late_reply_is_discounted_and_missing_client_times_out(self):
@@ -98,3 +98,11 @@ class LiveTransportTests(unittest.TestCase):
         self.assertEqual(rows[slow_response]["dispatch_version"], 0)
         self.assertEqual(rows[-1]["attempted"], 10)
         self.assertEqual(rows[-1]["outcomes"]["timed-out"], 2)
+
+    def test_live_checkpoint_matches_final_evaluation(self):
+        checkpoints = []
+        rows = self._run(save_final=lambda version, adapter: checkpoints.append((version, adapter)))
+        self.assertEqual(len(checkpoints), 1)
+        version, adapter = checkpoints[0]
+        self.assertEqual(version, rows[-1]["version"])
+        self.assertEqual(fixture.evaluate(adapter, 17)["fixture_mse"], rows[-1]["fixture_mse"])

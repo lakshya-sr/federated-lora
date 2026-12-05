@@ -419,7 +419,8 @@ def handler_for(manager: RunManager):
                 raise ValueError("This chat model is no longer available. Choose another model.")
             if not training_extra_available():
                 raise ValueError("Install the project's training extra to use Chat.")
-            if not generation.acquire(blocking=False):
+            # A cancelled stream can still be unwinding in its request thread.
+            if not generation.acquire(timeout=3):
                 raise RuntimeError("Another response is generating. Try again when it finishes.")
 
             def write(event):
