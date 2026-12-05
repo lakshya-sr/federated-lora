@@ -24,7 +24,7 @@ const precision = (settings, index) => settings["precision-profile"] === "mixed"
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const outcomes = {
   buffered: ["Buffered", "info"], delayed: ["Delayed", "warn"], dropped: ["Dropped", "bad"],
-  expired: ["Expired", "bad"], repeated: ["Already buffered", "warn"], invalid: ["Invalid", "bad"],
+  expired: ["Expired", "bad"], repeated: ["Duplicate skipped", "warn"], invalid: ["Invalid", "bad"],
   missing: ["No reply", "bad"], "client-error": ["Client error", "bad"],
   "timed-out": ["Timed out", "bad"], "dispatch-rejected": ["Rejected", "bad"],
 };
