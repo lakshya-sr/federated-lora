@@ -1,0 +1,672 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const form = $("settings-form");
+const field = (name) => form.elements.namedItem(name);
+const methods = {
+  compact: "Compact SVD", dense: "Dense SVD", fedit: "FedIT", "fedit-padded": "Padded FedIT",
+  "ffa-lora": "FFA-LoRA", flora: "FLoRA", flexlora: "FlexLoRA",
+};
+const deviceKeys = ["device-ranks", "device-steps", "device-delays"];
+const deviceCount = 5;
+const clientNumber = (id) => String(Number(id) + 1).padStart(2, "0");
+const deviceName = (id) => `Device ${clientNumber(id)}`;
+const modeName = (settings) => settings["transport-mode"] === "live" ? "Live arrivals" : "Seeded trace";
+const running = () => ["starting", "running", "stopping"].includes(run?.status);
+const fixed = (method) => ["fedit", "ffa-lora"].includes(method);
+const buffered = (method) => ["compact", "dense"].includes(method);
+const titleCase = (word) => word[0].toUpperCase() + word.slice(1);
+const shortNumber = (n, digits = 3) => Number.isFinite(n)
+  ? n.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—";
+const precision = (settings, index) => settings["precision-profile"] === "mixed"
+  ? (index < 3 ? "fp16" : "nf4") : settings["precision-profile"];
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const outcomes = {
+  buffered: ["Buffered", "info"], delayed: ["Delayed", "warn"], dropped: ["Dropped", "bad"],
+  expired: ["Expired", "bad"], repeated: ["Already buffered", "warn"], invalid: ["Invalid", "bad"],
+  missing: ["No reply", "bad"], "client-error": ["Client error", "bad"],
+  "timed-out": ["Timed out", "bad"], "dispatch-rejected": ["Rejected", "bad"],
+};
+const errorOutcomes = new Set(["dropped", "expired", "invalid", "missing", "client-error", "timed-out", "dispatch-rejected"]);
+
+let defaults;
+let run = null;
+let connected = false;
+let busy = false;
+let eventCursor = 0;
+let logCursor = 0;
+let logs = [];
+let data;
+let frame = null;
+let chosenMetric = null;
+let hoveredPoint = null;
+
+function freshData(settings) {
+  return {
+    devices: Array.from({ length: deviceCount }, (_, client_id) => ({
+      client_id, rank: settings["device-ranks"][client_id], steps: settings["device-steps"][client_id],
+      precision: precision(settings, client_id), examples: null, attempt: -1,
+      progress: 0, status: "Ready", tone: "neutral", upload: null, uploadedAttempt: -1, perplexity: null,
+    })),
+    buffer: new Map(), points: new Map(), feed: [], version: null, merging: null,
+    commit: null, attempts: 0, failures: 0, bytes: 0, entries: 0,
+  };
+}
+
+function make(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function setBadge(el, title, tone) {
+  el.className = `badge ${tone}`;
+  el.replaceChildren(make("i"), document.createTextNode(title));
+}
+
+function byteLabel(bytes) {
+  if (bytes === null || bytes === undefined) return "—";
+  if (bytes >= 1048576) return `${shortNumber(bytes / 1048576, 1)} MiB`;
+  if (bytes >= 1024) return `${shortNumber(bytes / 1024, 1)} KiB`;
+  return `${bytes} B`;
+}
+
+function duration(seconds) {
+  if (!Number.isFinite(seconds)) return "—";
+  if (seconds < 1) return `${shortNumber(seconds * 1000, 1)} ms`;
+  if (seconds < 60) return `${shortNumber(seconds, 1)} s`;
+  return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
+}
+
+function metricFor(settings) {
+  if (settings.model === "fixture") return ["fixture_mse", "Validation MSE", "Held-out error by adapter version"];
+  if (settings["dataset-dir"]) return ["global_perplexity", "Validation perplexity", "Dolly holdout by adapter version"];
+  return ["synthetic_perplexity", "Synthetic perplexity", "Synthetic holdout by adapter version"];
+}
+
+function recordActivity(event, title, detail, tone = "", icon = "·") {
+  data.feed.push({ at: event.at, title, detail, tone, icon });
+  if (data.feed.length > 50) data.feed.shift();
+  data.entries += 1;
+}
+
+function updateDevice(device, event, label, tone) {
+  if (event.attempt >= device.attempt) {
+    if (event.attempt > device.attempt) device.progress = 0;
+    Object.assign(device, { attempt: event.attempt, status: label, tone });
+    return true;
+  }
+  return false;
+}
+
+function receive(event) {
+  const { client, version, accepted_ages: ages } = event;
+  const device = data.devices[client];
+  const attempt = `Attempt ${event.attempt + 1} · from v${event.dispatch_version}`;
+  if (event.event === "roster") {
+    for (const profile of event.profiles) Object.assign(data.devices[profile.client_id], profile);
+    recordActivity(event, "Flower devices registered", "5 simulated clients ready", "good", "⊞");
+  }
+  if (event.event === "dispatch") {
+    data.attempts += 1;
+    if (device.attempt < event.attempt || device.status === "Ready") updateDevice(device, event, "Queued", "neutral");
+  }
+  if (event.event === "client-start") {
+    updateDevice(device, event, "Training", "running");
+    recordActivity(event, `${deviceName(client)} started training`, attempt, "running", "▷");
+  }
+  if (event.event === "client-step") {
+    const last = event.step === event.steps;
+    if (updateDevice(device, event, last ? "Reply pending" : "Training", "running")) {
+      device.progress = event.step;
+    }
+  }
+  if (event.event === "client-upload") {
+    updateDevice(device, event, "Uploading", "info");
+    if (event.attempt >= device.uploadedAttempt) {
+      device.uploadedAttempt = event.attempt;
+      device.upload = event.bytes;
+    }
+    data.bytes += event.bytes;
+    recordActivity(event, `${deviceName(client)} sent an adapter`, `${byteLabel(event.bytes)} · ${attempt}`, "", "⇡");
+  }
+  if (event.event === "result") {
+    const [label, tone] = outcomes[event.status] || [event.status, "neutral"];
+    updateDevice(device, event, label, tone);
+    if (event.status === "buffered") data.buffer.set(String(client), event.attempt);
+    if (errorOutcomes.has(event.status)) data.failures += 1;
+    if (errorOutcomes.has(event.status) || (event.age > 0 && event.status === "buffered")) {
+      const detail = event.age > 0 ? `${attempt} · ${event.age} version${event.age === 1 ? "" : "s"} old` : attempt;
+      recordActivity(event, `${deviceName(client)} · ${label}`, detail, errorOutcomes.has(event.status) ? "bad" : "", "·");
+    }
+  }
+  if (event.event === "aggregate-start") {
+    data.merging = event;
+    recordActivity(event, `Merging adapter v${version}`, `${Object.keys(ages).length} client updates`, "running", "◇");
+  }
+  if ((event.event === "commit" || event.event === "tick") && Object.keys(ages || {}).length) {
+    data.commit = event;
+    data.version = version;
+    for (const id of Object.keys(ages)) {
+      const attemptNumber = data.merging?.accepted_attempts[id] ?? data.buffer.get(id);
+      if (attemptNumber === data.devices[id].attempt) {
+        updateDevice(data.devices[id], { attempt: attemptNumber }, "Merged", "good");
+      }
+      data.buffer.delete(id);
+    }
+    data.merging = null;
+    const stale = Object.values(ages).filter((age) => age > 0).length;
+    recordActivity(event, `Released adapter v${version}`, `${Object.keys(ages).length} merged · ${stale} stale`, "good", "◆");
+  }
+  if (event.event === "initial") {
+    data.version = version;
+    recordActivity(event, "Base adapter evaluated", "Global version 0", "", "◇");
+  }
+  if (event.event === "final") {
+    data.version = version;
+    recordActivity(event, "Training completed", `Final global version v${version}`, "good", "✓");
+  }
+  if (event[chosenMetric] !== undefined) {
+    data.points.set(version, event[chosenMetric]);
+    for (const profile of data.devices) {
+      const perplexity = event[`client_${profile.client_id}_perplexity`];
+      if (Number.isFinite(perplexity)) profile.perplexity = perplexity;
+    }
+  }
+}
+
+function configureProfileFields() {
+  const header = ["Device", "Rank", "Steps", "Delay"].map((text) => make("span", "", text));
+  $("profile-form").replaceChildren(...header);
+  for (let i = 0; i < deviceCount; i += 1) {
+    const rank = make("select");
+    rank.name = `rank-${i}`;
+    for (const n of [2, 4, 8, 16]) rank.add(new Option(n, n));
+    const steps = make("input");
+    Object.assign(steps, { name: `steps-${i}`, type: "number", min: 1, max: 64, step: 1, required: true });
+    const delay = make("input");
+    Object.assign(delay, { name: `delay-${i}`, type: "number", min: 0, max: 8, step: 1, required: true });
+    for (const [node, label] of [[rank, "rank"], [steps, "steps"], [delay, "delay multiplier"]]) {
+      node.setAttribute("aria-label", `${deviceName(i)} ${label}`);
+    }
+    $("profile-form").append(make("span", "", deviceName(i)), rank, steps, delay);
+  }
+}
+
+function readSettings() {
+  const settings = {};
+  for (const key of Object.keys(defaults)) {
+    if (deviceKeys.includes(key)) continue;
+    const input = field(key);
+    settings[key] = input.type === "checkbox" ? input.checked
+      : input.type === "number" ? Number(input.value) : input.value;
+  }
+  settings["dropout-rate"] /= 100;
+  for (const [i, prefix] of ["rank", "steps", "delay"].entries()) {
+    settings[deviceKeys[i]] = Array.from({ length: deviceCount }, (_, device) => Number(field(`${prefix}-${device}`).value));
+  }
+  if (settings["transport-mode"] === "live") settings.outages = "none";
+  return settings;
+}
+
+function loadSettings(settings) {
+  for (const [key, value] of Object.entries(settings)) {
+    const input = field(key);
+    if (!input) continue;
+    if (input.type === "checkbox") input.checked = value;
+    else input.value = key === "dropout-rate" ? value * 100 : value;
+  }
+  for (const [i, prefix] of ["rank", "steps", "delay"].entries()) {
+    settings[deviceKeys[i]].forEach((value, device) => { field(`${prefix}-${device}`).value = value; });
+  }
+  syncSettings();
+}
+
+function syncSettings(event) {
+  const model = field("model").value;
+  const live = field("transport-mode").value === "live";
+  if (live && !buffered(field("method").value)) field("method").value = "compact";
+  for (const option of field("method").options) option.disabled = live && !buffered(option.value);
+  const method = field("method").value;
+  if (model === "fixture") field("precision-profile").value = "fp32";
+  const showDataset = model.startsWith("tinystories");
+  if (!showDataset) field("dataset-dir").value = "";
+  field("dataset-dir").required = model === "tinystories-2k";
+  $("dataset-setting").hidden = !showDataset;
+  field("precision-profile").disabled = model === "fixture";
+  field("dropout-rate").disabled = field("outages").value === "none";
+  for (const label of form.querySelectorAll("[data-trace], [data-live], [data-buffered], [data-lm]")) {
+    label.hidden = (label.hasAttribute("data-trace") && live)
+      || (label.hasAttribute("data-live") && !live)
+      || (label.hasAttribute("data-buffered") && !buffered(method))
+      || (label.hasAttribute("data-lm") && model === "fixture");
+    for (const input of label.querySelectorAll("input, select")) {
+      input.disabled = label.hidden || (input.name === "dropout-rate" && field("outages").value === "none");
+    }
+  }
+  for (let i = 0; i < deviceCount; i += 1) {
+    const rank = field(`rank-${i}`);
+    if (fixed(method)) rank.value = 8;
+    else if (rank.disabled && event?.target.name === "method") rank.value = defaults["device-ranks"][i];
+    rank.disabled = fixed(method);
+    field(`delay-${i}`).disabled = !buffered(method);
+  }
+  $("transport-note").textContent = live
+    ? "Uses actual reply arrivals and timeouts. Ticks set the maximum attempts per device."
+    : "Runs real client training against a reproducible outage and delay schedule.";
+  $("profile-note").textContent = fixed(method)
+    ? "This method uses fixed rank 8 and synchronous rounds."
+    : !buffered(method) ? "This method uses synchronous rounds. Device reply delays do not apply."
+      : live ? "Reply delay equals this multiplier times the reply delay unit."
+        : "Reply delay is measured in logical ticks and also drives capability-correlated outages.";
+}
+
+function renderDevices(settings) {
+  const showValidation = Boolean(settings["dataset-dir"]);
+  $("device-validation").hidden = !showValidation;
+  const rows = data.devices.map((device) => {
+    const row = make("tr");
+    const name = make("div", "device-name");
+    name.append(make("span", "device-icon", clientNumber(device.client_id)), make("span", "", deviceName(device.client_id)));
+    if (device.examples !== null) name.append(make("span", "device-example", `${shortNumber(device.examples, 0)} ex.`));
+    row.insertCell().append(name);
+    const badge = make("span");
+    let { status, tone } = device;
+    if (!running() && run && ["Ready", "Queued", "Training", "Reply pending", "Uploading", "Buffered", "Delayed"].includes(status)) {
+      [status, tone] = run.status === "stopped" ? ["Stopped", "neutral"]
+        : run.status === "failed" ? ["Interrupted", "bad"] : [status, tone];
+    }
+    setBadge(badge, status, tone);
+    row.insertCell().append(badge);
+    const rank = row.insertCell();
+    rank.append(document.createTextNode(`r${device.rank}`), make("span", "rank-detail", device.precision.toUpperCase()));
+    const progress = make("div", "step-cell");
+    const track = make("span", "step-track");
+    const fill = make("i");
+    fill.style.width = `${device.progress / device.steps * 100}%`;
+    track.append(fill);
+    track.setAttribute("aria-hidden", "true");
+    progress.append(track, document.createTextNode(`${device.progress}/${device.steps}`));
+    row.insertCell().append(progress);
+    const upload = row.insertCell();
+    upload.className = "td-muted";
+    upload.textContent = byteLabel(device.upload);
+    if (showValidation) row.insertCell().textContent = shortNumber(device.perplexity, 2);
+    return row;
+  });
+  $("device-rows").replaceChildren(...rows);
+  $("device-attempts").textContent = `${data.attempts} / ${settings.ticks * deviceCount} jobs dispatched`;
+  $("device-outages").textContent = `${data.failures} drop${data.failures === 1 ? "" : "s"} or failures`;
+}
+
+function renderActivity() {
+  if (!data.feed.length) {
+    $("activity").replaceChildren(emptyFeed());
+  } else {
+    const entries = data.feed.slice(-15).reverse().map((entry) => {
+      const item = make("div", "feed-item");
+      const main = make("div");
+      main.append(make("strong", "", entry.title), make("small", "", entry.detail));
+      const clock = make("time", "", timeFormat.format(entry.at * 1000));
+      clock.dateTime = new Date(entry.at * 1000).toISOString();
+      item.append(make("span", `feed-icon ${entry.tone}`, entry.icon), main, clock);
+      return item;
+    });
+    const top = $("activity").scrollTop;
+    $("activity").replaceChildren(...entries);
+    $("activity").scrollTop = top;
+  }
+  $("event-count").textContent = `${data.entries} event${data.entries === 1 ? "" : "s"}`;
+  setBadge($("feed-status"), running() ? "Live" : "Standby", running() ? "good" : "neutral");
+}
+
+function emptyFeed() {
+  const empty = make("div", "empty-feed");
+  empty.append(
+    make("span", "empty-feed-icon", "≋"), make("strong", "", "Nothing to show yet"),
+    make("small", "", "Dispatches, uploads, and commits appear here."),
+  );
+  return empty;
+}
+
+function renderAggregation(settings) {
+  const merging = running() ? data.merging : null;
+  const cohort = merging || data.commit;
+  $("aggregation-method").textContent = methods[settings.method];
+  $("buffer-label").textContent = buffered(settings.method) ? "Buffered updates" : "Pending round updates";
+  $("buffer-value").textContent = buffered(settings.method) ? `${data.buffer.size} / ${settings["buffer-size"]}` : data.buffer.size;
+  $("merge-time").textContent = duration(data.commit?.aggregation_seconds);
+  $("gini").textContent = shortNumber(data.commit?.influence_gini);
+  $("cohort-label").textContent = merging ? `Merging v${cohort.version}` : cohort ? `Latest commit · v${cohort.version}` : "Latest commit";
+  const chips = $("cohort-clients");
+  if (cohort) {
+    chips.replaceChildren(...Object.entries(cohort.accepted_ages).map(([id, age]) => {
+      const chip = make("span", `cohort-client${age ? " stale" : ""}`, `D${clientNumber(id)}${age ? ` · +${age}` : ""}`);
+      chip.title = `${deviceName(id)} · update age ${age}`;
+      return chip;
+    }));
+  } else chips.textContent = "No updates committed";
+  const badge = merging ? ["Merging", "running"] : running() && data.buffer.size ? ["Collecting", "info"]
+    : run?.status === "completed" && data.commit ? ["Complete", "good"]
+      : run?.status === "stopped" ? ["Stopped", "neutral"] : ["Waiting", "neutral"];
+  setBadge($("aggregation-badge"), ...badge);
+  $("aggregate-summary").textContent = data.bytes ? `${byteLabel(data.bytes)} sent by clients` : "No adapter uploads";
+  $("inspect-commit").disabled = !data.commit;
+}
+
+function renderMerge() {
+  const commit = data.commit;
+  if (!commit) return;
+  $("commit-title").textContent = `Merge details · v${commit.version}`;
+  $("commit-description").textContent = `${methods[run.settings.method]} · ${Object.keys(commit.accepted_ages).length} client updates`;
+  const rows = Object.entries(commit.accepted_ages).map(([id, age]) => {
+    const values = commit.update_policy?.[id] || {};
+    const row = make("tr");
+    for (const text of [deviceName(id), age, ...["base_weight", "staleness_factor", "clip_factor", "effective_weight"]
+      .map((key) => shortNumber(values[key])), shortNumber(commit.leave_one_out_influence?.[id], 5)]) {
+      row.insertCell().textContent = text;
+    }
+    return row;
+  });
+  $("commit-rows").replaceChildren(...rows);
+}
+
+function renderOverview() {
+  if (!defaults || !data) return;
+  const settings = run?.settings || readSettings();
+  const [, label, subtitle] = metricFor(settings);
+  const active = running() ? data.devices.filter((d) => ["Training", "Reply pending", "Uploading"].includes(d.status)).length : 0;
+  $("run-status").textContent = run ? titleCase(run.status) : "Idle";
+  $("run-sub").textContent = run
+    ? `${modeName(settings)} · ${duration((run.ended_at || Date.now() / 1000) - run.started_at)}` : "Ready to start";
+  $("active-devices").replaceChildren(document.createTextNode(`${active} `), make("span", "", "/ 5"));
+  $("active-sub").textContent = running() ? `${data.devices.filter((d) => d.status === "Queued").length} queued` : "Five simulated devices";
+  $("version").textContent = data.version === null ? "—" : `v${data.version}`;
+  $("version-sub").textContent = data.version === null ? "Awaiting initial model" : `${data.version} server commit${data.version === 1 ? "" : "s"}`;
+  $("metric-label").textContent = label;
+  $("chart-key").textContent = label;
+  $("chart-context").textContent = settings["transport-mode"] === "live"
+    ? "Evaluated at the start and end of live runs" : subtitle;
+  $("chart-mode").textContent = modeName(settings);
+  const evaluations = [...data.points].sort((a, b) => a[0] - b[0]);
+  const [first, last] = [evaluations[0], evaluations.at(-1)];
+  $("quality").textContent = last ? shortNumber(last[1], settings.model === "fixture" ? 5 : 2) : "—";
+  const delta = last && first[1] !== 0 ? 100 * (last[1] / first[1] - 1) : 0;
+  $("quality-sub").textContent = last
+    ? first !== last ? `${delta > 0 ? "+" : ""}${shortNumber(delta, 1)}% since v${first[0]}` : `Evaluation at v${last[0]}`
+    : "No evaluation yet";
+  $("chart-empty").hidden = Boolean(last);
+  $("quality-chart").setAttribute("aria-label", last
+    ? `${label}: ${evaluations.map(([v, value]) => `version ${v}, ${shortNumber(value, 5)}`).join("; ")}`
+    : "No model evaluation yet");
+  renderDevices(settings);
+  renderActivity();
+  renderAggregation(settings);
+  drawChart();
+}
+
+function drawChart() {
+  const canvas = $("quality-chart");
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height || !data) return;
+  const pixelRatio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * pixelRatio);
+  canvas.height = Math.round(height * pixelRatio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(pixelRatio, pixelRatio);
+  const points = [...data.points].sort((a, b) => a[0] - b[0]);
+  const start = 54, end = width - 15, top = 12, bottom = height - 25;
+  const maxVersion = Math.max(1, data.version || 0);
+  const values = points.map((point) => point[1]);
+  const minValue = values.length ? Math.min(...values) : 0;
+  const maxValue = values.length ? Math.max(...values) : 0;
+  const padding = (maxValue - minValue || Math.max(maxValue, 0.01) * 0.4) * 0.19;
+  const min = Math.max(0, minValue - padding);
+  const max = Math.max(min + 0.000001, maxValue + padding);
+  const xAt = (version) => start + (end - start) * version / maxVersion;
+  const yAt = (value) => top + (bottom - top) * (1 - (value - min) / (max - min));
+  ctx.font = "11px 'IBM Plex Mono', Consolas, monospace";
+  ctx.fillStyle = "#9699a9";
+  ctx.strokeStyle = "#30323c";
+  const segments = Math.min(5, maxVersion);
+  for (let i = 0; i <= 4; i += 1) {
+    const y = top + (bottom - top) * i / 4;
+    ctx.beginPath();
+    ctx.moveTo(start, y);
+    ctx.lineTo(end, y);
+    ctx.stroke();
+    ctx.textAlign = "right";
+    if (points.length) ctx.fillText(shortNumber(max - (max - min) * i / 4, max < 1 ? 3 : 1), start - 9, y + 4);
+  }
+  for (let i = 0; i <= (points.length ? segments : 6); i += 1) {
+    const v = points.length ? Math.round(i * maxVersion / segments) : i;
+    const x = points.length ? xAt(v) : start + (end - start) * i / 6;
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.stroke();
+    ctx.textAlign = "center";
+    if (points.length) ctx.fillText(`v${v}`, x, bottom + 17);
+  }
+  const markers = points.map(([version, val]) => [xAt(version), yAt(val), version, val]);
+  canvas.onpointermove = (event) => {
+    const near = markers.findIndex(([x, y]) => Math.hypot(x - event.offsetX, y - event.offsetY) < 13);
+    if (near !== hoveredPoint) {
+      hoveredPoint = near;
+      drawChart();
+    }
+  };
+  canvas.onpointerleave = () => {
+    hoveredPoint = null;
+    drawChart();
+  };
+  if (!markers.length) return;
+  const path = new Path2D();
+  markers.forEach(([x, y], i) => i ? path.lineTo(x, y) : path.moveTo(x, y));
+  if (markers.length > 1) {
+    const fill = new Path2D(path);
+    fill.lineTo(markers.at(-1)[0], bottom);
+    fill.lineTo(markers[0][0], bottom);
+    fill.closePath();
+    const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+    gradient.addColorStop(0, "#ff9c7648");
+    gradient.addColorStop(1, "#ff9c7604");
+    ctx.fillStyle = gradient;
+    ctx.fill(fill);
+  }
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#ff9c76";
+  ctx.stroke(path);
+  markers.forEach(([x, y]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, 3.7, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffd1b8";
+    ctx.fill();
+  });
+  const activeMarker = markers[hoveredPoint];
+  if (activeMarker) {
+    const [x, y, version, val] = activeMarker;
+    const text = `v${version}   ${shortNumber(val, 5)}`;
+    const box = ctx.measureText(text).width + 14;
+    const left = Math.min(width - box - 2, Math.max(2, x - box / 2));
+    const above = Math.max(1, y - 28);
+    ctx.fillStyle = "#292c36";
+    ctx.fillRect(left, above, box, 20);
+    ctx.fillStyle = "#efeff2";
+    ctx.textAlign = "left";
+    ctx.fillText(text, left + 7, above + 14);
+  }
+}
+
+function renderControls() {
+  const disabled = busy || run?.status === "stopping" || !connected || !defaults;
+  for (const button of document.querySelectorAll(".run-button")) {
+    button.disabled = disabled;
+    const label = run?.status === "stopping" ? "Stopping…" : running() ? "Stop run" : "Start run";
+    if (button.textContent !== label) {
+      button.replaceChildren(make("span", running() ? "stop-icon" : "play-icon"), document.createTextNode(label));
+    }
+  }
+  $("settings-fields").disabled = running();
+  $("settings-lock").hidden = !running();
+  for (const button of [$("reset"), ...document.querySelectorAll(".preset")]) button.disabled = running() || !defaults;
+  const connection = $("connection");
+  connection.className = `connection ${connected ? "online" : "offline"}`;
+  connection.replaceChildren(make("span", "status-dot"), document.createTextNode(connected ? "Console online" : "Console offline"));
+  const exports = document.querySelectorAll(".export");
+  for (const item of exports) {
+    item.setAttribute("aria-disabled", String(!run));
+    item.tabIndex = run ? 0 : -1;
+  }
+  $("log-id").textContent = run?.flower_id ? `Flower run ${run.flower_id}`
+    : run ? `Local run ${run.id}` : "No run started";
+  $("footer-runtime").textContent = run ? `Local run ${run.id}` : "Local Flower simulation";
+}
+
+function route() {
+  const [view, section] = location.hash.slice(1).split("/");
+  const page = ["overview", "settings", "logs"].includes(view) ? view : "overview";
+  for (const el of document.querySelectorAll(".view")) el.hidden = el.id !== page;
+  for (const link of document.querySelectorAll("nav [data-view]")) {
+    if (link.dataset.view === page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  $("location").textContent = { overview: "Overview", settings: "Run settings", logs: "Run logs" }[page];
+  if (page === "overview") requestAnimationFrame(drawChart);
+  if (page === "settings" && section === "devices") $("profile-settings").scrollIntoView({ block: "nearest" });
+  else window.scrollTo(0, 0);
+  if (page === "logs") showLogs();
+}
+
+function showLogs() {
+  const terminal = $("terminal");
+  terminal.textContent = logs.length ? logs.slice(-1200).join("\n")
+    : run ? "Waiting for Flower output…" : "Start a run to see Flower output.";
+  if ($("follow").checked) terminal.scrollTop = terminal.scrollHeight;
+}
+
+function alertUser(message) {
+  $("alert-text").textContent = message;
+  $("alert").hidden = !message;
+}
+
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "The dashboard request failed.");
+  return result;
+}
+
+async function poll() {
+  try {
+    const query = new URLSearchParams({ run: run?.id || "", events: eventCursor, logs: logCursor });
+    const update = await request(`/api/run?${query}`);
+    const previousRun = run;
+    run = update.run;
+    const changedRun = previousRun?.id !== run?.id;
+    if (changedRun) {
+      data = freshData(run?.settings || readSettings());
+      chosenMetric = metricFor(run?.settings || readSettings())[0];
+      hoveredPoint = null;
+      eventCursor = logCursor = 0;
+      logs = [];
+      if (run) loadSettings(run.settings);
+      alertUser("");
+    }
+    for (const event of update.events) receive(event);
+    eventCursor += update.events.length;
+    logCursor += update.logs.length;
+    logs = logs.concat(update.logs);
+    if (changedRun || update.logs.length) showLogs();
+    if (run?.error && run.error !== previousRun?.error) alertUser(run.error);
+    connected = true;
+  } catch (error) {
+    connected = false;
+    $("connection").title = error.message;
+  }
+  renderControls();
+  renderOverview();
+  setTimeout(poll, 350);
+}
+
+async function runAction() {
+  if (busy || !connected || !defaults) return;
+  const stop = running();
+  if (!stop && !form.checkValidity()) {
+    location.hash = "settings";
+    requestAnimationFrame(() => form.reportValidity());
+    return;
+  }
+  busy = true;
+  renderControls();
+  alertUser("");
+  try {
+    await request(stop ? "/api/stop" : "/api/run", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(stop ? {} : readSettings()),
+    });
+    if (!stop) location.hash = "overview";
+  } catch (error) {
+    alertUser(error.message);
+  } finally {
+    busy = false;
+    renderControls();
+  }
+}
+
+async function initialize() {
+  try {
+    const options = await request("/api/options");
+    defaults = options.defaults;
+    $("datasets").replaceChildren(...options.datasets.map((path) => new Option(path)));
+    configureProfileFields();
+    loadSettings(defaults);
+    data = freshData(defaults);
+    chosenMetric = metricFor(defaults)[0];
+    for (const button of document.querySelectorAll(".run-button")) button.addEventListener("click", runAction);
+    $("reset").addEventListener("click", () => {
+      loadSettings(defaults);
+      if (!run) data = freshData(defaults);
+      renderOverview();
+    });
+    for (const button of document.querySelectorAll(".preset")) button.addEventListener("click", () => {
+      let settings = defaults;
+      if (button.dataset.preset === "live") {
+        settings = { ...defaults, "transport-mode": "live", outages: "none", "live-reply-delay": 2, workers: 3, ticks: 4 };
+      }
+      if (button.dataset.preset === "dolly") {
+        settings = { ...defaults, model: "tinystories-2k", "dataset-dir": options.datasets[0] || "", "example-cap": 3000, "clip-norm": 0.5, ticks: 4 };
+      }
+      loadSettings(settings);
+      if (!run) data = freshData(settings);
+      renderOverview();
+    });
+    form.addEventListener("input", (event) => {
+      syncSettings(event);
+      if (!run) data = freshData(readSettings());
+      renderOverview();
+    });
+    route();
+    poll();
+  } catch (error) {
+    alertUser(`Could not reach the dashboard. ${error.message}`);
+    renderControls();
+    setTimeout(initialize, 1500);
+  }
+}
+
+$("dismiss").addEventListener("click", () => alertUser(""));
+$("follow").addEventListener("change", showLogs);
+$("inspect-commit").addEventListener("click", () => {
+  renderMerge();
+  $("commit-dialog").showModal();
+});
+$("close-commit").addEventListener("click", () => $("commit-dialog").close());
+window.addEventListener("hashchange", route);
+new ResizeObserver(() => {
+  if (frame !== null) cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(drawChart);
+}).observe($("quality-chart"));
+
+initialize();

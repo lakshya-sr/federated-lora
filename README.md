@@ -45,6 +45,34 @@ the upstream source checkout only when you need to inspect or change Flower.
 git submodule update --init flower
 ```
 
+### Open the training console
+
+After installing the Flower dependencies above, run from the repository root.
+
+```sh
+python -m fedlora.dashboard
+```
+
+Open [the local training console](http://127.0.0.1:8765). Use **Start run**
+for the bundled NumPy smoke test or **Run settings** to select a model,
+aggregation method, precision, and transport. You can set each device's
+rank, step budget, and delay where the selected method supports them.
+**Stop run** ends the current Flower run.
+
+The **Quick trace** preset runs real Flower clients against a seeded outage
+schedule. **Live arrivals** uses actual Flower replies, timeouts, and server
+commits across versions. **Dolly splits** uses a prepared split directory and
+the optional training dependencies described below. Start with a trace for
+a validation curve at server commits. In live-arrival mode, validation runs
+at the beginning and end.
+
+The console hosts one run at a time and starts its own local SuperLink.
+The overview shows actual optimizer steps and upload activity. **Inspect merge**
+shows the accepted clients, adapter ages, and available policy and influence
+measurements. **Run logs** provides downloadable Flower output and telemetry.
+Settings and raw run records are stored in `outputs/dashboard/<run-id>/`.
+Use `--port` to change the dashboard port or `--output` to change this directory.
+
 ### Receive live Flower replies
 
 The default `transport-mode="trace"` replays the seeded outage and delay
