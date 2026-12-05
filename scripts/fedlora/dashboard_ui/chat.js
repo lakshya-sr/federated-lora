@@ -1,0 +1,237 @@
+"use strict";
+
+const chatForm = $("chat-form");
+const chatPrompt = $("chat-prompt");
+const chatSelect = $("chat-model");
+const chatTokenLimit = $("chat-tokens");
+const chatTemperature = $("chat-temperature");
+let chatModels = [];
+let chatHistory = [];
+let chatReady = false;
+let chatRequest = 0;
+let chatController = null;
+
+const examples = {
+  story: [
+    ["Little fox", "Once upon a time, a little fox found a"],
+    ["Hidden door", "One day, Mia found a small blue door in the garden. She"],
+    ["Robot friend", "There once was a tiny robot who wanted to make a friend."],
+  ],
+  instruction: [
+    ["Forest animals", "Name two animals that live in a forest."],
+    ["Rainy-day story", "Write a short story about a rainy day."],
+    ["Colors", "List three colors."],
+  ],
+};
+
+function selectedChatModel() {
+  return chatModels.find((model) => model.id === chatSelect.value);
+}
+
+function modelLabel(model) {
+  return model.run_id ? `${model.name} · v${model.version} · ${methods[model.method] || model.method}` : `${model.name} · pretrained`;
+}
+
+function chatError(message = "") {
+  $("chat-error").textContent = message;
+  $("chat-error").hidden = !message;
+}
+
+function chatControls() {
+  const active = Boolean(chatController);
+  $("send-chat").hidden = active;
+  $("send-chat").disabled = !chatReady || !selectedChatModel() || !chatPrompt.value.trim();
+  $("stop-chat").hidden = !active;
+  $("new-chat").disabled = active;
+  chatSelect.disabled = active || !chatModels.length;
+  chatTokenLimit.readOnly = active;
+  chatTemperature.readOnly = active;
+  if (!active) setBadge($("chat-state"), chatReady ? "Ready" : "Unavailable", chatReady ? "good" : "neutral");
+}
+
+function describeChatModel() {
+  const model = selectedChatModel();
+  if (!model) return;
+  $("chat-model-title").textContent = model.name;
+  $("chat-model-caption").textContent = model.run_id ? `Global adapter v${model.version} · ${methods[model.method] || model.method}` : "Pretrained backbone";
+  $("chat-model-info").textContent = model.run_id ? `Run ${model.run_id}` : "Original weights before federated training.";
+  setBadge($("chat-source"), model.run_id ? "Federated checkpoint" : "Pretrained", model.run_id ? "info" : "neutral");
+  $("chat-context").textContent = `Local CPU · ${model.context} context tokens`;
+  chatTokenLimit.max = Math.min(128, Math.floor(model.context / 2));
+  if (Number(chatTokenLimit.value) > Number(chatTokenLimit.max)) chatTokenLimit.value = chatTokenLimit.max;
+  $("chat-hint").textContent = model.dolly
+    ? "Send a short instruction to this Dolly-trained adapter."
+    : "Start a story and see how the model continues it.";
+  $("chat-examples").replaceChildren(...examples[model.dolly ? "instruction" : "story"].map(([label, text]) => {
+    const button = make("button", "button ghost small", label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      chatPrompt.value = text;
+      chatControls();
+      chatPrompt.focus();
+    });
+    return button;
+  }));
+  chatControls();
+}
+
+async function refreshChatModels(runId) {
+  const requestId = ++chatRequest;
+  try {
+    const options = await request("/api/chat/models");
+    if (requestId !== chatRequest) return;
+    const previousSource = chatSelect.value;
+    chatModels = options.models;
+    chatReady = options.ready;
+    const checkpoints = chatModels.filter((model) => model.run_id);
+    const baseModels = chatModels.filter((model) => !model.run_id);
+    const groups = [["Federated runs", checkpoints], ["Pretrained", baseModels]].filter(([, models]) => models.length);
+    chatSelect.replaceChildren(...groups.map(([label, models]) => {
+      const group = make("optgroup");
+      group.label = label;
+      for (const model of models) {
+        const date = model.run_id ? ` · ${model.run_id.replace(/-[a-f0-9]{6}$/, "")}` : "";
+        group.append(new Option(modelLabel(model) + date, model.id));
+      }
+      return group;
+    }));
+    chatSelect.value = checkpoints.find((model) => model.run_id === runId)?.id
+      || chatModels.find((model) => model.id === previousSource)?.id
+      || checkpoints[0]?.id || baseModels[0]?.id;
+    describeChatModel();
+    if (!chatReady) chatError("Install the training extra to use Chat: python -m pip install -e './scripts[training]'.");
+  } catch (error) {
+    if (requestId !== chatRequest) return;
+    chatReady = false;
+    chatError(`Could not load chat models. ${error.message}`);
+    chatControls();
+  }
+}
+
+function chatTurn(role, title, content) {
+  const element = make("div", `chat-turn ${role}`);
+  const text = make("p", "", content);
+  const stats = make("small");
+  element.append(make("strong", "", title), text);
+  if (role === "assistant") element.append(stats);
+  $("chat-turns").append(element);
+  $("chat-empty").hidden = true;
+  return { text, stats };
+}
+
+function scrollChat() {
+  const messages = $("chat-messages");
+  messages.scrollTop = messages.scrollHeight;
+}
+
+function chatPayload(model, prompt) {
+  const messages = [...chatHistory.slice(-16), { role: "user", text: prompt }];
+  const encode = () => JSON.stringify({
+    model: model.id, messages, max_tokens: Number(chatTokenLimit.value), temperature: Number(chatTemperature.value),
+  });
+  const encoder = new TextEncoder();
+  while (messages.length > 1 && encoder.encode(encode()).length > 16384) messages.splice(0, 2);
+  return encode();
+}
+
+async function readChatStream(response, update) {
+  if (!response.ok) throw new Error((await response.json()).error || "The model request failed.");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    pending += decoder.decode(value, { stream: true });
+    const lines = pending.split("\n");
+    pending = lines.pop();
+    for (const line of lines) update(JSON.parse(line));
+  }
+}
+
+async function sendChat(event) {
+  event.preventDefault();
+  const model = selectedChatModel();
+  const prompt = chatPrompt.value.trim();
+  if (!chatReady || !model || !prompt || chatController) return;
+  const payload = chatPayload(model, prompt);
+  if (new TextEncoder().encode(payload).length > 16384) {
+    chatError("Shorten the message before sending.");
+    return;
+  }
+
+  chatError();
+  chatPrompt.value = "";
+  chatTurn("user", "You", prompt);
+  const assistant = chatTurn("assistant", modelLabel(model), "Loading model…");
+  assistant.text.classList.add("pending");
+  chatController = new AbortController();
+  chatControls();
+  setBadge($("chat-state"), "Loading model", "info");
+  scrollChat();
+
+  let answer = "";
+  let completed = false;
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: chatController.signal,
+      body: payload,
+    });
+    await readChatStream(response, (update) => {
+      if (update.type === "error") throw new Error(update.message);
+      if (update.type === "start") {
+        setBadge($("chat-state"), "Generating", "running");
+        assistant.text.textContent = "Generating…";
+      }
+      if (update.type === "text") {
+        answer = update.text.trimStart();
+        if (answer) {
+          assistant.text.classList.remove("pending");
+          assistant.text.textContent = answer;
+        }
+        assistant.stats.textContent = `${update.tokens} tokens`;
+      }
+      if (update.type === "done") {
+        completed = true;
+        assistant.stats.textContent = `${update.tokens} tokens · ${duration(update.seconds)}`;
+        if (!answer) assistant.text.textContent = "The model ended its reply without producing text.";
+      }
+      scrollChat();
+    });
+    if (!completed) throw new Error("The response ended before generation finished.");
+  } catch (error) {
+    if (error.name === "AbortError") {
+      if (!answer) assistant.text.textContent = "Response stopped.";
+      assistant.stats.textContent = "Stopped";
+    } else {
+      if (!answer) assistant.text.textContent = "No response.";
+      if (!chatPrompt.value) chatPrompt.value = prompt;
+      chatError(error.message);
+    }
+  } finally {
+    if (answer.trim()) chatHistory.push({ role: "user", text: prompt }, { role: "assistant", text: answer.trim() });
+    chatController = null;
+    chatControls();
+    scrollChat();
+  }
+}
+
+chatForm.addEventListener("submit", sendChat);
+chatPrompt.addEventListener("input", chatControls);
+chatPrompt.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!$("send-chat").disabled && !chatController) chatForm.requestSubmit();
+  }
+});
+chatSelect.addEventListener("change", describeChatModel);
+$("stop-chat").addEventListener("click", () => chatController?.abort());
+$("new-chat").addEventListener("click", () => {
+  chatHistory = [];
+  $("chat-turns").replaceChildren();
+  $("chat-empty").hidden = false;
+  chatPrompt.value = "";
+  if (chatReady) chatError();
+  chatControls();
+  chatPrompt.focus();
+});

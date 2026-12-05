@@ -73,6 +73,22 @@ measurements. **Run logs** provides downloadable Flower output and telemetry.
 Settings and raw run records are stored in `outputs/dashboard/<run-id>/`.
 Use `--port` to change the dashboard port or `--output` to change this directory.
 
+### Chat with a model
+
+Open **Chat** in the dashboard. Choose **TinyStories · pretrained** to
+generate a story continuation immediately after the checkpoint loads. With
+the optional training dependencies installed, inference runs locally on CPU
+and streams text as it is generated. You can control the token limit and
+temperature, send follow-ups, and stop a response.
+
+Completed dashboard runs with a TinyStories model and at least one server
+commit save `global-adapter.npz` beside their other run records. Use **Chat
+with adapter** on the run overview, or select a saved checkpoint in Chat
+after restarting the dashboard. The chat client uses the training prompt
+format for Dolly runs. The NumPy fixture and synthetic GPT-Neo use no text
+tokenizer and are excluded from Chat. Runs created before checkpoint saving
+was added have no saved model to load.
+
 ### Receive live Flower replies
 
 The default `transport-mode="trace"` replays the seeded outage and delay

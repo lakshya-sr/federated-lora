@@ -527,22 +527,24 @@ function renderControls() {
   }
   $("log-id").textContent = run?.flower_id ? `Flower run ${run.flower_id}`
     : run ? `Local run ${run.id}` : "No run started";
+  $("chat-trained").hidden = !run?.checkpoint;
   $("footer-runtime").textContent = run ? `Local run ${run.id}` : "Local Flower simulation";
 }
 
 function route() {
   const [view, section] = location.hash.slice(1).split("/");
-  const page = ["overview", "settings", "logs"].includes(view) ? view : "overview";
+  const page = ["overview", "settings", "chat", "logs"].includes(view) ? view : "overview";
   for (const el of document.querySelectorAll(".view")) el.hidden = el.id !== page;
   for (const link of document.querySelectorAll("nav [data-view]")) {
     if (link.dataset.view === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  $("location").textContent = { overview: "Overview", settings: "Run settings", logs: "Run logs" }[page];
+  $("location").textContent = { overview: "Overview", settings: "Run settings", chat: "Chat", logs: "Run logs" }[page];
   if (page === "overview") requestAnimationFrame(drawChart);
   if (page === "settings" && section === "devices") $("profile-settings").scrollIntoView({ block: "nearest" });
   else window.scrollTo(0, 0);
   if (page === "logs") showLogs();
+  if (page === "chat") refreshChatModels(section === "latest" ? run?.id : undefined);
 }
 
 function showLogs() {
@@ -586,6 +588,7 @@ async function poll() {
     logs = logs.concat(update.logs);
     if (changedRun || update.logs.length) showLogs();
     if (run?.error && run.error !== previousRun?.error) alertUser(run.error);
+    if (run?.checkpoint && (changedRun || !previousRun?.checkpoint) && !$("chat").hidden) refreshChatModels();
     connected = true;
   } catch (error) {
     connected = false;
@@ -675,4 +678,4 @@ new ResizeObserver(() => {
   frame = requestAnimationFrame(drawChart);
 }).observe($("quality-chart"));
 
-initialize();
+window.addEventListener("DOMContentLoaded", initialize);
