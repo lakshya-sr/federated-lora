@@ -1,7 +1,7 @@
 """Five device profiles and reproducible network events."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -42,6 +42,31 @@ def device_profiles(
         for client, (rank, steps, examples, delay, precision) in enumerate(
             zip((16, 8, 8, 4, 2), (8, 4, 4, 2, 1), counts, (0, 0, 1, 1, 2), precisions, strict=True)
         )
+    )
+
+
+def configure_devices(
+    profiles: tuple[Profile, ...],
+    ranks: str = "",
+    steps: str = "",
+    delays: str = "",
+    *,
+    fixed_rank: int | None = None,
+) -> tuple[Profile, ...]:
+    """Apply optional five-value overrides from Flower's scalar configuration."""
+    values = []
+    for spec, field, allowed in (
+        (ranks, "rank", {fixed_rank} if fixed_rank else {2, 4, 8, 16}),
+        (steps, "steps", range(1, 65)),
+        (delays, "delay_ticks", range(9)),
+    ):
+        picked = tuple(map(int, spec.split(","))) if spec else tuple(getattr(p, field) for p in profiles)
+        if len(picked) != len(profiles) or any(value not in allowed for value in picked):
+            raise ValueError(f"invalid five-device {field} override")
+        values.append(picked)
+    return tuple(
+        replace(profile, rank=rank, steps=local_steps, delay_ticks=delay)
+        for profile, rank, local_steps, delay in zip(profiles, *values, strict=True)
     )
 
 

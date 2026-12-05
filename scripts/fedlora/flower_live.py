@@ -13,6 +13,7 @@ from .flower_records import read_training_result, train_message
 from .influence import CommitMeasurement
 from .profiles import Profile, precision_metadata
 from .simulation import Evaluate, Job, Reply, RunConfig, UpdateBuffer
+from .telemetry import EventSink
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ def run_live(
     evaluate: Evaluate,
     *,
     measure: bool = False,
+    emit: EventSink | None = None,
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
 ) -> Iterator[dict]:
@@ -107,7 +109,9 @@ def run_live(
         done = not pending and all(count >= config.ticks for count in attempts.values())
         policy_log: dict[int, dict[str, float]] = {}
         measurement = CommitMeasurement() if measure else None
-        accepted = buffer.commit(now, force=done, policy_log=policy_log, measurement=measurement)
+        accepted = buffer.commit(
+            now, force=done, policy_log=policy_log, measurement=measurement, emit=emit,
+        )
         if accepted:
             yield {
                 "event": "commit", "version": buffer.version, "accepted_ages": accepted,

@@ -16,7 +16,7 @@ from .simulation import Evaluate, Job, TrainingResult
 @dataclass(frozen=True)
 class Backend:
     initial_adapter: Callable[[int], Adapter]
-    train: Callable[[Job], TrainingResult]
+    train: Callable[..., TrainingResult]
     evaluate: Evaluate
     counts: tuple[int, ...] = DEFAULT_EXAMPLE_COUNTS
     fit_central: Callable[[int, int, int], Iterator[dict]] | None = None
@@ -40,7 +40,7 @@ def get_backend(
     if name == "fixture":
         return Backend(
             partial(fixture.initial_adapter, seed),
-            lambda job: TrainingResult(fixture.train(job, seed)),
+            lambda job, progress=None: TrainingResult(fixture.train(job, seed, progress)),
             partial(fixture.evaluate, seed=seed),
         )
     if name in ("gpt-neo", "tinystories", "tinystories-2k"):

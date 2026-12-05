@@ -15,6 +15,7 @@ from .baselines import (
 )
 from .influence import CommitMeasurement, adapter_distance
 from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads, precision_metadata
+from .telemetry import EventSink
 
 
 @dataclass(frozen=True)
@@ -204,6 +205,7 @@ class UpdateBuffer:
         force: bool = False,
         policy_log: dict[int, dict[str, float]] | None = None,
         measurement: CommitMeasurement | None = None,
+        emit: EventSink | None = None,
     ) -> dict[int, int]:
         ready = (
             force or self.config.synchronous or len(self._replies) >= self.config.buffer_size
@@ -212,6 +214,12 @@ class UpdateBuffer:
         if not self._replies or not ready:
             return {}
         ages = {client: self.version - reply.job.version for client, reply in self._replies.items()}
+        if emit is not None:
+            emit({
+                "event": "aggregate-start", "version": self.version + 1,
+                "accepted_ages": ages,
+                "accepted_attempts": {client: reply.job.tick for client, reply in self._replies.items()},
+            })
         previous, replies = self.current, list(self._replies.values())
         started = perf_counter() if measurement is not None else 0.0
         published = apply_updates(previous, self.version, replies, self.config, policy_log=policy_log)
@@ -244,6 +252,7 @@ def simulate(
     evaluate_full: Evaluate | None = None,
     time_aggregation: bool = False,
     outage_seed: int | None = None,
+    emit: EventSink | None = None,
 ) -> Iterator[dict]:
     if profiles is None:
         profiles = device_profiles(fixed_rank=config.fixed_rank)
@@ -270,15 +279,22 @@ def simulate(
         for client_id, result in sorted(trained.items()):
             job = jobs[client_id]
             adapter = result.adapter
+            identity = {"client": client_id, "attempt": tick, "dispatch_version": job.version}
             if (tick, client_id) in lost:
+                if emit is not None:
+                    emit({"event": "result", "status": "dropped", **identity})
                 dropped.append(client_id)
                 continue
             try:
                 job.validate(adapter)
             except ValueError:
+                if emit is not None:
+                    emit({"event": "result", "status": "invalid", **identity})
                 invalid.append(client_id)
                 continue
             delay = 0 if config.synchronous else job.profile.delay_ticks
+            if emit is not None and delay:
+                emit({"event": "result", "status": "delayed", **identity, "arrival_tick": tick + delay})
             arrivals[tick + delay].append(Reply(job, adapter))
 
         ready = arrivals.pop(tick, [])
@@ -287,6 +303,12 @@ def simulate(
         for reply in ready:
             client_id = reply.job.profile.client_id
             reason = buffer.offer(reply, tick)
+            if emit is not None:
+                emit({
+                    "event": "result", "status": reason or "buffered", "client": client_id,
+                    "attempt": reply.job.tick, "dispatch_version": reply.job.version,
+                    "age": buffer.version - reply.job.version,
+                })
             if reason == "expired":
                 expired.append(client_id)
             if reason == "repeated":
@@ -296,7 +318,9 @@ def simulate(
         measurement = CommitMeasurement() if measure else None
         last_tick = tick == config.ticks + max_delay - 1
         started = perf_counter() if time_aggregation else 0.0
-        accepted = buffer.commit(tick, force=last_tick, policy_log=policy_log, measurement=measurement)
+        accepted = buffer.commit(
+            tick, force=last_tick, policy_log=policy_log, measurement=measurement, emit=emit,
+        )
         elapsed = perf_counter() - started if time_aggregation else 0.0
 
         should_evaluate = checkpoint_each_tick or (bool(accepted) if evaluate_on_commit else last_tick)

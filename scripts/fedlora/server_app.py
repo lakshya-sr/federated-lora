@@ -2,6 +2,7 @@
 
 import json
 import logging
+from dataclasses import asdict
 from collections.abc import Sequence
 
 from flwr.app import Context
@@ -11,8 +12,9 @@ from .backends import get_backend
 from .baselines import FIXED_RANK_METHODS
 from .flower_live import LiveSettings, run_live
 from .flower_records import read_training_result, train_message
-from .profiles import device_profiles
+from .profiles import configure_devices, device_profiles
 from .simulation import Job, RunConfig, TrainingResult, simulate
+from .telemetry import file_sink
 
 
 app = ServerApp()
@@ -22,6 +24,7 @@ logger = logging.getLogger(__name__)
 @app.main()
 def main(grid: Grid, context: Context) -> None:
     options = context.run_config
+    emit = file_sink(str(options.get("telemetry-path", "")))
     model = str(options["model"])
     precision_profile = str(options.get("precision-profile", "fp32"))
     if model == "fixture" and precision_profile != "fp32":
@@ -39,6 +42,7 @@ def main(grid: Grid, context: Context) -> None:
         global_rank=8 if method in FIXED_RANK_METHODS else 16,
         buffer_size=int(options["buffer-size"]),
         max_age=int(options["max-staleness"]),
+        max_wait=int(options.get("buffer-wait-ticks", 1)),
         example_cap=int(options["example-cap"]),
         clip_norm=float(options["clip-norm"]),
         staleness_power=float(options["staleness-power"]),
@@ -56,15 +60,27 @@ def main(grid: Grid, context: Context) -> None:
         counts=backend.counts,
         precision_profile=precision_profile,
     )
+    profiles = configure_devices(
+        profiles, str(options.get("device-ranks", "")), str(options.get("device-steps", "")),
+        str(options.get("device-delays", "")), fixed_rank=config.fixed_rank,
+    )
     nodes = sorted(grid.get_node_ids())
     if len(nodes) != len(profiles):
         raise ValueError(f"expected {len(profiles)} Flower nodes, got {len(nodes)}")
     roster = dict(zip(nodes, profiles, strict=True))
+    if emit is not None:
+        emit({"event": "roster", "profiles": [asdict(profile) for profile in profiles]})
 
     def train_batch(jobs: Sequence[Job]) -> dict[int, TrainingResult]:
         by_client = {job.profile.client_id: job for job in jobs}
         requests = [train_message(node, by_client[profile.client_id]) for node, profile in roster.items()]
 
+        if emit is not None:
+            for job in jobs:
+                emit({
+                    "event": "dispatch", "client": job.profile.client_id, "attempt": job.tick,
+                    "dispatch_version": job.version, "adapter_download_bytes": job.download_bytes(),
+                })
         trained = {}
         for response in grid.send_and_receive(requests, timeout=120):
             profile = roster.get(response.metadata.src_node_id)
@@ -76,6 +92,13 @@ def main(grid: Grid, context: Context) -> None:
                 )
             except (KeyError, TypeError, ValueError) as error:
                 logger.warning("Rejected training reply from client %s: %s", profile.client_id, error)
+        if emit is not None:
+            for client_id in sorted(by_client.keys() - trained.keys()):
+                job = by_client[client_id]
+                emit({
+                    "event": "result", "status": "missing", "client": client_id,
+                    "attempt": job.tick, "dispatch_version": job.version,
+                })
         return trained
 
     initial = backend.initial_adapter(config.global_rank)
@@ -86,8 +109,19 @@ def main(grid: Grid, context: Context) -> None:
             buffer_wait=float(options["live-buffer-wait"]),
             reply_delay=float(options["live-reply-delay"]),
         )
-        rows = run_live(grid, config, settings, roster, initial, backend.evaluate, measure=measure)
+        rows = run_live(
+            grid, config, settings, roster, initial, backend.evaluate, measure=measure, emit=emit,
+        )
     else:
-        rows = simulate(config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure)
+        rows = simulate(
+            config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure,
+            record_policy=emit is not None, emit=emit,
+        )
+    version = 0
     for row in rows:
         print(json.dumps(row, sort_keys=True), flush=True)
+        if emit is not None:
+            emit({"event": "initial" if row.get("tick") == -1 else "tick", **row})
+            version = row.get("version", version)
+    if emit is not None and transport == "trace":
+        emit({"event": "final", "version": version})

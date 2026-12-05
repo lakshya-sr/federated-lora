@@ -218,10 +218,11 @@ class LanguageModel:
         optimizer: torch.optim.Optimizer,
         steps: int,
         sample: Callable[[], dict[str, torch.Tensor]],
+        progress: Callable[[int], None] | None = None,
     ) -> dict[str, int]:
         model.train()
         input_tokens = supervised_tokens = 0
-        for _ in range(steps):
+        for step in range(1, steps + 1):
             batch = sample()
             optimizer.zero_grad()
             model(**batch).loss.backward()
@@ -232,6 +233,8 @@ class LanguageModel:
                 else batch["input_ids"].numel()
             )
             supervised_tokens += int(batch["labels"][:, 1:].ne(-100).sum())
+            if progress is not None:
+                progress(step)
         return {"input_tokens": input_tokens, "supervised_tokens": supervised_tokens}
 
     def _dolly_sampler(
@@ -255,7 +258,7 @@ class LanguageModel:
                     parameter.requires_grad_(False)
         return model
 
-    def train(self, job: Job) -> TrainingResult:
+    def train(self, job: Job, progress: Callable[[int], None] | None = None) -> TrainingResult:
         model = self._client_model(job)
         generator = torch.Generator().manual_seed(self.seed + 257 * job.tick + job.profile.client_id)
         if self.data is None:
@@ -266,7 +269,7 @@ class LanguageModel:
                 return {"input_ids": tokens, "labels": tokens}
         else:
             sample = self._dolly_sampler(self.data.clients[job.profile.client_id].train, generator)
-        counts = self._train_steps(model, self._optimizer(model), job.profile.steps, sample)
+        counts = self._train_steps(model, self._optimizer(model), job.profile.steps, sample, progress)
         frozen_parameter_bytes = sum(
             parameter.numel() * parameter.element_size()
             for parameter in model.parameters()

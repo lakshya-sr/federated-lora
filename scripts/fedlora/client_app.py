@@ -10,6 +10,7 @@ from .baselines import fresh_adapter
 from .flower_records import a_digest, decode_adapter, encode_adapter
 from .profiles import Profile
 from .simulation import Job
+from .telemetry import file_sink
 
 
 app = ClientApp()
@@ -28,6 +29,11 @@ def train(message: Message, context: Context) -> Message:
     )
     options = context.run_config
     seed = int(options["seed"])
+    tick, version = int(config["tick"]), int(config["version"])
+    emit = file_sink(str(options.get("telemetry-path", "")))
+    identity = {"client": profile.client_id, "attempt": tick, "dispatch_version": version}
+    if emit is not None:
+        emit({"event": "client-start", **identity})
     backend = get_backend(
         str(options["model"]),
         seed,
@@ -37,7 +43,6 @@ def train(message: Message, context: Context) -> Message:
         learning_rate=float(options["learning-rate"]),
     )
     method = str(config.get("method", "compact"))
-    tick, version = int(config["tick"]), int(config["version"])
     records = message.content.array_records
     backbone_delta = None
     if method == "flora":
@@ -51,11 +56,17 @@ def train(message: Message, context: Context) -> Message:
             raise ValueError("locally initialized FFA-LoRA A differs from the server basis")
         initial = decode_adapter(records["adapter"], shared_a=shared_a)
     job = Job(profile, tick, version, initial, method, backbone_delta)
-    result = backend.train(job)
+    def progress(step: int) -> None:
+        if emit is not None:
+            emit({"event": "client-step", **identity, "step": step, "steps": profile.steps})
+
+    result = backend.train(job, progress=progress if emit is not None else None)
     job.validate(result.adapter)
     reply_delay = float(config.get("reply-delay", 0.0))
     if reply_delay:
         sleep(reply_delay)
+    if emit is not None:
+        emit({"event": "client-upload", **identity, "bytes": job.upload_bytes(result.adapter)})
     return Message(
         RecordDict({
             "adapter": encode_adapter(result.adapter, only_b=method == "ffa-lora"),
