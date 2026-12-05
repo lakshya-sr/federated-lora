@@ -124,7 +124,7 @@ h1 { font-weight: 665; letter-spacing: -.046em; font-size: clamp(1.85rem, 3vw, 2
 .feed-icon.bad { color: var(--red); background: #322229; }
 .feed-icon.running { color: var(--orange); background: #30231f; }
 .feed-item strong { display: block; font-size: .82rem; font-weight: 565; }
-.feed-item small { display: block; color: var(--subtle); font-size: .77rem; margin-top: 2px; }
+.feed-item small { display: block; overflow-wrap: anywhere; color: var(--subtle); font-size: .77rem; margin-top: 2px; }
 .feed-item time { color: var(--subtle); font: .72rem/1.5 var(--mono); white-space: nowrap; }
 .table-scroll { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #3b3d48 transparent; }
 table { width: 100%; border-spacing: 0; text-align: left; font-size: .84rem; }
@@ -210,7 +210,7 @@ dialog .inset { padding-top: 13px; }
   .plot { height: 200px; }
   .rail { flex-wrap: wrap; gap: 3px; }
   .rail nav { width: 100%; }
-  .rail nav a { flex: 1; justify-content: center; }
+  .rail nav a { flex: 1; justify-content: center; white-space: nowrap; font-size: .81rem; }
   .workspace, .topbar { padding-left: 13px; padding-right: 13px; }
   .export { font-size: .82rem; }
 }

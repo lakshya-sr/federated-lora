@@ -82,21 +82,28 @@ def main(grid: Grid, context: Context) -> None:
                     "dispatch_version": job.version, "adapter_download_bytes": job.download_bytes(),
                 })
         trained = {}
+        failures = {}
         for response in grid.send_and_receive(requests, timeout=120):
             profile = roster.get(response.metadata.src_node_id)
-            if profile is None or profile.client_id in trained or not response.has_content():
+            if profile is None or profile.client_id in trained:
+                continue
+            if not response.has_content():
+                if response.has_error():
+                    failures[profile.client_id] = ("client-error", response.error.reason)
                 continue
             try:
                 trained[profile.client_id] = read_training_result(
                     response, by_client[profile.client_id]
                 )
             except (KeyError, TypeError, ValueError) as error:
+                failures[profile.client_id] = ("invalid", str(error))
                 logger.warning("Rejected training reply from client %s: %s", profile.client_id, error)
         if emit is not None:
             for client_id in sorted(by_client.keys() - trained.keys()):
                 job = by_client[client_id]
+                status, reason = failures.get(client_id, ("missing", ""))
                 emit({
-                    "event": "result", "status": "missing", "client": client_id,
+                    "event": "result", "status": status, "reason": reason, "client": client_id,
                     "attempt": job.tick, "dispatch_version": job.version,
                 })
         return trained

@@ -18,6 +18,7 @@ const buffered = (method) => ["compact", "dense"].includes(method);
 const titleCase = (word) => word[0].toUpperCase() + word.slice(1);
 const shortNumber = (n, digits = 3) => Number.isFinite(n)
   ? n.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—";
+const compactNumber = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
 const precision = (settings, index) => settings["precision-profile"] === "mixed"
   ? (index < 3 ? "fp16" : "nf4") : settings["precision-profile"];
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -137,7 +138,8 @@ function receive(event) {
     if (event.status === "buffered") data.buffer.set(String(client), event.attempt);
     if (errorOutcomes.has(event.status)) data.failures += 1;
     if (errorOutcomes.has(event.status) || (event.age > 0 && event.status === "buffered")) {
-      const detail = event.age > 0 ? `${attempt} · ${event.age} version${event.age === 1 ? "" : "s"} old` : attempt;
+      const detail = event.age > 0 ? `${attempt} · ${event.age} version${event.age === 1 ? "" : "s"} old`
+        : event.reason ? `${attempt} · ${event.reason.slice(0, 125)}` : attempt;
       recordActivity(event, `${deviceName(client)} · ${label}`, detail, errorOutcomes.has(event.status) ? "bad" : "", "·");
     }
   }
@@ -318,7 +320,7 @@ function renderActivity() {
     $("activity").scrollTop = top;
   }
   $("event-count").textContent = `${data.entries} event${data.entries === 1 ? "" : "s"}`;
-  setBadge($("feed-status"), running() ? "Live" : "Standby", running() ? "good" : "neutral");
+  setBadge($("feed-status"), running() ? "Live" : run ? "Recorded" : "Standby", running() ? "good" : "neutral");
 }
 
 function emptyFeed() {
@@ -391,7 +393,9 @@ function renderOverview() {
   $("chart-mode").textContent = modeName(settings);
   const evaluations = [...data.points].sort((a, b) => a[0] - b[0]);
   const [first, last] = [evaluations[0], evaluations.at(-1)];
-  $("quality").textContent = last ? shortNumber(last[1], settings.model === "fixture" ? 5 : 2) : "—";
+  const displayedQuality = last ? shortNumber(last[1], settings.model === "fixture" ? 5 : 2) : "—";
+  $("quality").textContent = last?.[1] >= 10000 ? compactNumber.format(last[1]) : displayedQuality;
+  $("quality").title = displayedQuality;
   const delta = last && first[1] !== 0 ? 100 * (last[1] / first[1] - 1) : 0;
   $("quality-sub").textContent = last
     ? first !== last ? `${delta > 0 ? "+" : ""}${shortNumber(delta, 1)}% since v${first[0]}` : `Evaluation at v${last[0]}`
@@ -437,7 +441,9 @@ function drawChart() {
     ctx.lineTo(end, y);
     ctx.stroke();
     ctx.textAlign = "right";
-    if (points.length) ctx.fillText(shortNumber(max - (max - min) * i / 4, max < 1 ? 3 : 1), start - 9, y + 4);
+    const labelValue = max - (max - min) * i / 4;
+    const label = max >= 1000 ? compactNumber.format(labelValue) : shortNumber(labelValue, max < 1 ? 4 : 1);
+    if (points.length) ctx.fillText(label, start - 9, y + 4);
   }
   for (let i = 0; i <= (points.length ? segments : 6); i += 1) {
     const v = points.length ? Math.round(i * maxVersion / segments) : i;
@@ -552,7 +558,7 @@ function alertUser(message) {
 }
 
 async function request(path, options) {
-  const response = await fetch(path, options);
+  const response = await fetch(path, { signal: AbortSignal.timeout(8000), ...options });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "The dashboard request failed.");
   return result;

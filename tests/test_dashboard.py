@@ -1,0 +1,69 @@
+import json
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from fedlora import fixture
+from fedlora.dashboard import validate_settings, write_run_config
+from fedlora.profiles import device_profiles
+from fedlora.simulation import Job, RunConfig, TrainingResult, simulate
+from fedlora.telemetry import file_sink
+
+
+class DashboardTests(unittest.TestCase):
+    def test_settings_transfer_profile_overrides_to_flower(self):
+        root = Path.cwd()
+        settings = validate_settings({"method": "fedit", "device-steps": [3, 2, 5, 1, 2]}, root)
+        self.assertEqual(settings["device-ranks"], [8] * 5)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            target = folder / "run.toml"
+            stream = folder / "telemetry events.jsonl"
+            write_run_config(target, settings, stream)
+            with target.open("rb") as source:
+                overrides = tomllib.load(source)
+            self.assertEqual(overrides["device-ranks"], "8,8,8,8,8")
+            self.assertEqual(overrides["device-steps"], "3,2,5,1,2")
+            self.assertEqual(overrides["telemetry-path"], str(stream))
+            self.assertNotIn("workers", overrides)
+
+        with self.assertRaisesRegex(ValueError, "Live arrivals require"):
+            validate_settings({"transport-mode": "live", "method": "fedit"}, root)
+        with self.assertRaisesRegex(ValueError, "Seeded outages"):
+            validate_settings({"transport-mode": "live", "outages": "bursty"}, root)
+
+    def test_worker_progress_is_reported_without_changing_the_adapter(self):
+        profile = device_profiles()[0]
+        initial = fixture.initial_adapter(17, profile.rank)
+        job = Job(profile, 0, 0, initial)
+        steps = []
+        recorded = fixture.train(job, 17, steps.append)
+        reference = fixture.train(job, 17)
+        self.assertEqual(steps, list(range(1, profile.steps + 1)))
+        np.testing.assert_array_equal(recorded["projection"].a, reference["projection"].a)
+        np.testing.assert_array_equal(recorded["projection"].b, reference["projection"].b)
+
+    def test_merge_telemetry_identifies_the_attempt_that_created_each_update(self):
+        config = RunConfig(ticks=2, outages="none")
+        initial = fixture.initial_adapter(17, config.global_rank)
+
+        def train(jobs):
+            return {job.profile.client_id: TrainingResult(fixture.train(job, 17)) for job in jobs}
+
+        def evaluate(adapter):
+            return fixture.evaluate(adapter, 17)
+
+        reference = list(simulate(config, initial, train, evaluate))
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "events.jsonl"
+            target.touch()
+            recorded = list(simulate(config, initial, train, evaluate, emit=file_sink(str(target))))
+            events = [json.loads(line) for line in target.read_text().splitlines()]
+        self.assertEqual(recorded, reference)
+        commits = [event for event in events if event["event"] == "aggregate-start"]
+        self.assertEqual(commits[0]["accepted_attempts"], {"0": 0, "1": 0, "2": 0, "3": 0})
+        self.assertEqual(commits[1]["accepted_attempts"]["4"], 0)
+        self.assertEqual(commits[1]["accepted_ages"]["4"], 1)
