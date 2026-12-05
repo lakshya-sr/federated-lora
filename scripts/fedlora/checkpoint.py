@@ -45,7 +45,11 @@ def save_checkpoint(path: Path, config: ModelConfig, adapter: Adapter) -> None:
 def _metadata(payload) -> tuple[ModelConfig, list[str]]:
     metadata = json.loads(payload["metadata"].item())
     config = ModelConfig(**metadata["config"])
-    if metadata["schema"] != 1 or config.model not in TEXT_MODELS or config.version < 1:
+    if (
+        metadata["schema"] != 1 or config.model not in TEXT_MODELS
+        or type(config.version) is not int or config.version < 1
+        or type(config.context) is not int or not 16 <= config.context <= 2048
+    ):
         raise ValueError("Unsupported text model checkpoint.")
     return config, metadata["layers"]
 

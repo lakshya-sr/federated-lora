@@ -1,5 +1,6 @@
 """CPU text generation for the dashboard's pretrained and federated models."""
 
+import logging
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from .checkpoint import CHECKPOINT_NAME, TEXT_MODELS, ModelConfig, read_checkpoi
 
 RUN_DIRECTORY = re.compile(r"\d{8}-\d{6}-[a-f0-9]{6}")
 MAX_RESPONSE_TOKENS = 128
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -39,13 +41,14 @@ def available_models(output: Path) -> Iterator[ChatModel]:
             continue
         try:
             config = read_checkpoint_config(path)
-        except (OSError, ValueError, TypeError, KeyError, BadZipFile):
+        except (OSError, ValueError, TypeError, KeyError, BadZipFile) as error:
+            logger.warning("checkpoint skipped run=%s error=%s", path.parent.name, type(error).__name__)
             continue
         yield ChatModel(f"run:{path.parent.name}", config, path)
 
 
-def training_extra_available() -> bool:
-    return all(find_spec(name) is not None for name in ("torch", "transformers", "peft"))
+def missing_training_packages() -> list[str]:
+    return [name for name in ("torch", "transformers", "peft") if find_spec(name) is None]
 
 
 def parse_chat(payload: dict) -> tuple[str, list[dict], int, float]:
@@ -71,12 +74,16 @@ def parse_chat(payload: dict) -> tuple[str, list[dict], int, float]:
 
 @lru_cache(maxsize=2)
 def load_model(source: ChatModel):
+    start = perf_counter()
+    logger.info("model loading model=%s device=cpu", source.id)
     from .language_model import LanguageModel
 
     config = source.config
     adapter = read_checkpoint(source.checkpoint)[1] if source.checkpoint else None
     trainer = LanguageModel(config.model, config.seed, max_length=config.context)
-    return trainer.model_for_inference(adapter), trainer.tokenizer
+    model, tokenizer = trainer.model_for_inference(adapter), trainer.tokenizer
+    logger.info("model loaded model=%s seconds=%.3f", source.id, perf_counter() - start)
+    return model, tokenizer
 
 
 def prompt_tokens(tokenizer, messages: list[dict], dolly: bool, budget: int) -> list[int]:

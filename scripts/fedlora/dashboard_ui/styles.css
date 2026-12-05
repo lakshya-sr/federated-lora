@@ -284,3 +284,19 @@ nav a[aria-current="page"] .icon-chat { background: #26201f; }
   .chat-keyboard { display: none; }
   .chat-compose-actions { justify-content: flex-end; }
 }
+
+.catalog-notice {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #4a3b2b;
+  border-radius: 8px;
+  background: #29231c;
+  color: #eed1ab;
+  font-size: .83rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.log-switch { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.log-switch [aria-current="true"] { color: var(--orange); background: #26201f; border-color: #4b342c; }

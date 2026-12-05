@@ -54,3 +54,14 @@ class ChatTests(unittest.TestCase):
             parse_chat(payload | {"messages": [{"role": "assistant", "text": "The end"}]})
         with self.assertRaisesRegex(ValueError, "Max tokens"):
             parse_chat(payload | {"max_tokens": True})
+
+    def test_corrupt_checkpoint_keeps_pretrained_models_in_the_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            run = output / "20261205-210000-f443aa"
+            run.mkdir()
+            (run / CHECKPOINT_NAME).write_bytes(b"invalid checkpoint")
+            with self.assertLogs("fedlora.chat", level="WARNING") as warnings:
+                ids = [model.id for model in available_models(output)]
+            self.assertEqual(ids, ["base:tinystories", "base:tinystories-2k"])
+            self.assertIn(f"checkpoint skipped run={run.name}", warnings.output[0])

@@ -77,12 +77,19 @@ function describeChatModel() {
 
 async function refreshChatModels(runId) {
   const requestId = ++chatRequest;
+  $("retry-models").disabled = true;
   try {
     const options = await request("/api/chat/models");
     if (requestId !== chatRequest) return;
     const previousSource = chatSelect.value;
+    if (!Array.isArray(options.models)) throw new Error("Invalid model catalog response.");
     chatModels = options.models;
-    chatReady = options.ready;
+    chatReady = options.ready && chatModels.length > 0;
+    if (!chatModels.length) {
+      showChatCatalogNotice("No text models were reported by the dashboard.", "No text models", true);
+      chatControls();
+      return;
+    }
     const checkpoints = chatModels.filter((model) => model.run_id);
     const baseModels = chatModels.filter((model) => !model.run_id);
     const groups = [["Federated runs", checkpoints], ["Pretrained", baseModels]].filter(([, models]) => models.length);
@@ -99,12 +106,21 @@ async function refreshChatModels(runId) {
       || chatModels.find((model) => model.id === previousSource)?.id
       || checkpoints[0]?.id || baseModels[0]?.id;
     describeChatModel();
-    if (!chatReady) chatError("Install the training extra to use Chat: python -m pip install -e './scripts[training]'.");
+    const missing = options.missing?.join(", ");
+    const setup = `${missing ? `Missing packages: ${missing}. ` : ""}Install the training extra with python -m pip install -e './scripts[training]'.`;
+    showChatCatalogNotice(chatReady ? "" : setup, null, !chatReady);
   } catch (error) {
     if (requestId !== chatRequest) return;
     chatReady = false;
-    chatError(`Could not load chat models. ${error.message}`);
+    chatModels = [];
+    const message = error.status === 404
+      ? "This dashboard process lacks the Chat API. Restart it, then reload this page."
+      : error.name === "TimeoutError" ? "The model catalog timed out. Retry or check the inference log."
+        : `Could not load chat models. ${error.message}`;
+    showChatCatalogNotice(message, "Models unavailable", true);
     chatControls();
+  } finally {
+    if (requestId === chatRequest) $("retry-models").disabled = false;
   }
 }
 
@@ -225,6 +241,7 @@ chatPrompt.addEventListener("keydown", (event) => {
   }
 });
 chatSelect.addEventListener("change", describeChatModel);
+$("retry-models").addEventListener("click", () => refreshChatModels());
 $("stop-chat").addEventListener("click", () => chatController?.abort());
 $("new-chat").addEventListener("click", () => {
   chatHistory = [];

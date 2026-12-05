@@ -81,6 +81,16 @@ the optional training dependencies installed, inference runs locally on CPU
 and streams text as it is generated. You can control the token limit and
 temperature, send follow-ups, and stop a response.
 
+Open **Inference log** in Chat to see model discovery, checkpoint loading,
+and generation diagnostics. These also go to the terminal and to
+`outputs/dashboard/chat.log` under the default output directory. The log
+records model identifiers, timing, token counts, and errors. It omits
+prompts and generated replies.
+
+Restart the dashboard process after updating the code so the browser and
+backend use the same version. If a previous process still holds the port,
+stop it or launch the updated dashboard with `--port 8766`.
+
 Completed dashboard runs with a TinyStories model and at least one server
 commit save `global-adapter.npz` beside their other run records. Use **Chat
 with adapter** on the run overview, or select a saved checkpoint in Chat

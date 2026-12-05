@@ -37,6 +37,9 @@ let busy = false;
 let eventCursor = 0;
 let logCursor = 0;
 let logs = [];
+let inferenceLog = "Waiting for inference logs…";
+let inferenceLogPending = false;
+let inferenceLogUpdated = -Infinity;
 let data;
 let frame = null;
 let chosenMetric = null;
@@ -525,8 +528,9 @@ function renderControls() {
     item.setAttribute("aria-disabled", String(!run));
     item.tabIndex = run ? 0 : -1;
   }
-  $("log-id").textContent = run?.flower_id ? `Flower run ${run.flower_id}`
-    : run ? `Local run ${run.id}` : "No run started";
+  $("log-id").textContent = viewingInferenceLog() ? "Model discovery and local generation"
+    : run?.flower_id ? `Flower run ${run.flower_id}`
+      : run ? `Local run ${run.id}` : "No run started";
   $("chat-trained").hidden = !run?.checkpoint;
   $("footer-runtime").textContent = run ? `Local run ${run.id}` : "Local Flower simulation";
 }
@@ -543,15 +547,77 @@ function route() {
   if (page === "overview") requestAnimationFrame(drawChart);
   if (page === "settings" && section === "devices") $("profile-settings").scrollIntoView({ block: "nearest" });
   else window.scrollTo(0, 0);
-  if (page === "logs") showLogs();
-  if (page === "chat") refreshChatModels(section === "latest" ? run?.id : undefined);
+  if (page === "logs") {
+    updateLogView();
+    if (viewingInferenceLog()) refreshInferenceLog(true);
+  }
+  if (page === "chat") {
+    if (typeof refreshChatModels === "function") {
+      refreshChatModels(section === "latest" ? run?.id : undefined);
+    } else {
+      showChatCatalogNotice("This dashboard process cannot serve Chat. Restart it, then reload this page.", "Chat unavailable", true);
+      $("retry-models").onclick = () => location.reload();
+      setBadge($("chat-state"), "Unavailable", "neutral");
+    }
+  }
+}
+
+function viewingInferenceLog() {
+  return location.hash === "#logs/chat";
+}
+
+function updateLogView() {
+  const inference = viewingInferenceLog();
+  for (const [id, active] of [["flower-log-link", !inference], ["chat-log-link", inference]]) {
+    if (active) $(id).setAttribute("aria-current", "true");
+    else $(id).removeAttribute("aria-current");
+  }
+  $("export-chat").hidden = !inference;
+  $("export-log").hidden = inference;
+  $("export-events").hidden = inference;
+  $("log-title").textContent = inference ? "Model inference" : "Flower output";
+  $("terminal").setAttribute("aria-label", inference ? "Model inference log" : "Flower run log");
+  renderControls();
+  showLogs();
 }
 
 function showLogs() {
   const terminal = $("terminal");
-  terminal.textContent = logs.length ? logs.slice(-1200).join("\n")
-    : run ? "Waiting for Flower output…" : "Start a run to see Flower output.";
+  const text = viewingInferenceLog() ? inferenceLog
+    : logs.length ? logs.slice(-1200).join("\n") : run ? "Waiting for Flower output…" : "Start a run to see Flower output.";
+  if (terminal.textContent !== text) {
+    const position = terminal.scrollTop;
+    terminal.textContent = text;
+    terminal.scrollTop = position;
+  }
   if ($("follow").checked) terminal.scrollTop = terminal.scrollHeight;
+}
+
+async function refreshInferenceLog(force = false) {
+  if (inferenceLogPending || (!force && performance.now() - inferenceLogUpdated < 1200)) return;
+  inferenceLogPending = true;
+  try {
+    const result = await request("/api/chat/logs");
+    inferenceLog = result.lines.join("").trimEnd() || "No inference events have been recorded yet.";
+  } catch (error) {
+    inferenceLog = error.status === 404
+      ? "This dashboard process lacks inference logs. Restart it, then reload this page."
+      : `Could not read inference logs. ${error.message}`;
+  } finally {
+    inferenceLogPending = false;
+    inferenceLogUpdated = performance.now();
+    if (viewingInferenceLog()) showLogs();
+  }
+}
+
+function showChatCatalogNotice(message, placeholder, retry) {
+  $("chat-catalog-notice").hidden = !message;
+  $("chat-catalog-message").textContent = message;
+  $("retry-models").hidden = !retry;
+  if (placeholder) {
+    $("chat-model").replaceChildren(new Option(placeholder, ""));
+    $("chat-model").disabled = true;
+  }
 }
 
 function alertUser(message) {
@@ -561,9 +627,12 @@ function alertUser(message) {
 
 async function request(path, options) {
   const response = await fetch(path, { signal: AbortSignal.timeout(8000), ...options });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "The dashboard request failed.");
-  return result;
+  const json = response.headers.get("Content-Type")?.includes("application/json");
+  if (!response.ok || !json) {
+    const result = json ? await response.json() : {};
+    throw Object.assign(new Error(result.error || `Dashboard request failed (HTTP ${response.status}).`), { status: response.status });
+  }
+  return response.json();
 }
 
 async function poll() {
@@ -588,7 +657,8 @@ async function poll() {
     logs = logs.concat(update.logs);
     if (changedRun || update.logs.length) showLogs();
     if (run?.error && run.error !== previousRun?.error) alertUser(run.error);
-    if (run?.checkpoint && (changedRun || !previousRun?.checkpoint) && !$("chat").hidden) refreshChatModels();
+    if (run?.checkpoint && (changedRun || !previousRun?.checkpoint) && !$("chat").hidden
+        && typeof refreshChatModels === "function") refreshChatModels();
     connected = true;
   } catch (error) {
     connected = false;
@@ -596,6 +666,7 @@ async function poll() {
   }
   renderControls();
   renderOverview();
+  if (viewingInferenceLog()) refreshInferenceLog();
   setTimeout(poll, 350);
 }
 
@@ -656,7 +727,6 @@ async function initialize() {
       if (!run) data = freshData(readSettings());
       renderOverview();
     });
-    route();
     poll();
   } catch (error) {
     alertUser(`Could not reach the dashboard. ${error.message}`);
@@ -678,4 +748,7 @@ new ResizeObserver(() => {
   frame = requestAnimationFrame(drawChart);
 }).observe($("quality-chart"));
 
-window.addEventListener("DOMContentLoaded", initialize);
+window.addEventListener("DOMContentLoaded", () => {
+  route();
+  initialize();
+});
