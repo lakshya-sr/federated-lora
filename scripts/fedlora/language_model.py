@@ -135,13 +135,17 @@ class LanguageModel:
     learning_rate: float = 0.005
 
     @cached_property
+    def tokenizer(self) -> PreTrainedTokenizerFast:
+        if self.name not in ("tinystories", COMPACT_MODEL):
+            raise ValueError("Synthetic GPT-Neo uses token IDs without a text tokenizer")
+        tokenizer = AutoTokenizer.from_pretrained(PRETRAINED_MODEL, revision=MODEL_REVISION)
+        return _compact_tokenizer(tokenizer) if self.name == COMPACT_MODEL else tokenizer
+
+    @cached_property
     def _dolly_batches(self) -> DollyBatches:
         if self.data is None:
             raise ValueError("Dolly training requires prepared splits")
-        tokenizer = AutoTokenizer.from_pretrained(PRETRAINED_MODEL, revision=MODEL_REVISION)
-        if self.name == COMPACT_MODEL:
-            tokenizer = _compact_tokenizer(tokenizer)
-        return DollyBatches(self.data, tokenizer, self.max_length)
+        return DollyBatches(self.data, self.tokenizer, self.max_length)
 
     @cached_property
     def _compact_backbone(self) -> GPTNeoForCausalLM:
@@ -277,11 +281,15 @@ class LanguageModel:
         )
         return TrainingResult(_read_adapter(model), frozen_parameter_bytes=frozen_parameter_bytes, **counts)
 
-    def evaluate(self, adapter: Adapter, *, full_holdout: bool = False) -> dict[str, float | int]:
-        rank = next(iter(adapter.values())).rank
+    def model_for_inference(self, adapter: Adapter | None = None) -> torch.nn.Module:
+        rank = next(iter(adapter.values())).rank if adapter is not None else 8
         model = self._build(rank)
-        _load_adapter(model, adapter)
-        return self._evaluate_model(model, full_holdout=full_holdout)
+        if adapter is not None:
+            _load_adapter(model, adapter)
+        return model.eval()
+
+    def evaluate(self, adapter: Adapter, *, full_holdout: bool = False) -> dict[str, float | int]:
+        return self._evaluate_model(self.model_for_inference(adapter), full_holdout=full_holdout)
 
     def _evaluate_model(self, model: torch.nn.Module, *, full_holdout: bool = False) -> dict[str, float | int]:
         model.eval()

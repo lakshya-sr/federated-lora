@@ -12,7 +12,7 @@ from .adapters import Adapter, payload_bytes
 from .flower_records import read_training_result, train_message
 from .influence import CommitMeasurement
 from .profiles import Profile, precision_metadata
-from .simulation import Evaluate, Job, Reply, RunConfig, UpdateBuffer
+from .simulation import Evaluate, Job, Reply, RunConfig, SaveFinal, UpdateBuffer
 from .telemetry import EventSink
 
 
@@ -49,6 +49,7 @@ def run_live(
     *,
     measure: bool = False,
     emit: EventSink | None = None,
+    save_final: SaveFinal | None = None,
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
 ) -> Iterator[dict]:
@@ -152,7 +153,10 @@ def run_live(
 
         pause(0.1)
 
+    metrics = evaluate(buffer.current)
+    if save_final is not None:
+        save_final(buffer.version, buffer.current)
     yield {
         "event": "final", "version": buffer.version, "attempted": sum(attempts.values()),
-        "outcomes": dict(outcomes), **evaluate(buffer.current),
+        "outcomes": dict(outcomes), **metrics,
     }

@@ -47,6 +47,7 @@ live-buffer-wait = 1.0
 live-reply-delay = 0.0
 measure = false
 telemetry-path = ""
+checkpoint-path = ""
 device-ranks = ""
 device-steps = ""
 device-delays = ""

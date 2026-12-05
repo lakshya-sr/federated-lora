@@ -9,6 +9,7 @@ import signal
 import socket
 import subprocess
 import sys
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
@@ -22,6 +23,8 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS
+from .chat import available_models, generate, parse_chat, training_extra_available
+from .checkpoint import CHECKPOINT_NAME
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, configure_devices, device_profiles
 
 
@@ -115,6 +118,7 @@ def write_run_config(path: Path, settings: dict, telemetry_path: Path) -> None:
     values = {key: value for key, value in settings.items() if key not in (*DEVICE_KEYS, "workers")}
     values.update({key: ",".join(map(str, settings[key])) for key in DEVICE_KEYS})
     values["telemetry-path"] = str(telemetry_path)
+    values["checkpoint-path"] = str(path.with_name(CHECKPOINT_NAME))
     path.write_text(
         "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items()),
         encoding="utf-8",
@@ -201,6 +205,7 @@ class RunManager:
                     "id": run.id, "flower_id": run.flower_id, "status": run.status,
                     "started_at": run.started_at, "ended_at": run.ended_at, "error": run.error,
                     "settings": run.settings,
+                    "checkpoint": run.status == "completed" and (run.directory / CHECKPOINT_NAME).is_file(),
                 },
                 "events": run.events[0 if reset else event_after:],
                 "logs": run.logs[0 if reset else log_after:],
@@ -336,6 +341,8 @@ class RunManager:
 
 
 def handler_for(manager: RunManager):
+    generation = Lock()
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -367,6 +374,11 @@ def handler_for(manager: RunManager):
                     if path.with_name("dataset.jsonl").is_file()
                 )
                 self.send_json({"defaults": DEFAULTS, "datasets": splits})
+            elif url.path == "/api/chat/models":
+                self.send_json({
+                    "ready": training_extra_available(),
+                    "models": [model.describe() for model in available_models(manager.output)],
+                })
             elif url.path == "/api/run":
                 query = parse_qs(url.query)
                 try:
@@ -393,12 +405,45 @@ def handler_for(manager: RunManager):
             else:
                 asset = {
                     "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                    "/styles.css": ("styles.css", "text/css"),
+                    "/styles.css": ("styles.css", "text/css"), "/chat.js": ("chat.js", "text/javascript"),
                 }.get(url.path)
                 if asset is None:
                     self.send_error(HTTPStatus.NOT_FOUND)
                 else:
                     self.send_data((STATIC / asset[0]).read_bytes(), f"{asset[1]}; charset=utf-8")
+
+        def stream_chat(self, payload):
+            model_id, messages, max_tokens, temperature = parse_chat(payload)
+            source = next((model for model in available_models(manager.output) if model.id == model_id), None)
+            if source is None:
+                raise ValueError("This chat model is no longer available. Choose another model.")
+            if not training_extra_available():
+                raise ValueError("Install the project's training extra to use Chat.")
+            if not generation.acquire(blocking=False):
+                raise RuntimeError("Another response is generating. Try again when it finishes.")
+
+            def write(event):
+                self.wfile.write(json.dumps(event, ensure_ascii=True).encode() + b"\n")
+                self.wfile.flush()
+
+            try:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    with closing(generate(source, messages, max_tokens, temperature)) as events:
+                        for event in events:
+                            write(event)
+                except (ImportError, ValueError, RuntimeError, OSError) as exc:
+                    if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+                        return
+                    write({"type": "error", "message": str(exc)})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                generation.release()
 
         def do_POST(self):
             try:
@@ -408,6 +453,9 @@ def handler_for(manager: RunManager):
                 if not 0 < length <= 16_384:
                     raise ValueError("Invalid request length.")
                 payload = json.loads(self.rfile.read(length))
+                if self.path == "/api/chat":
+                    self.stream_chat(payload)
+                    return
                 if self.path == "/api/run":
                     manager.start(payload)
                 elif self.path == "/api/stop":

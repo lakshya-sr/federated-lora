@@ -3,13 +3,16 @@
 import json
 import logging
 from dataclasses import asdict
+from pathlib import Path
 from collections.abc import Sequence
 
 from flwr.app import Context
 from flwr.serverapp import Grid, ServerApp
 
+from .adapters import Adapter
 from .backends import get_backend
 from .baselines import FIXED_RANK_METHODS
+from .checkpoint import TEXT_MODELS, ModelConfig, save_checkpoint
 from .flower_live import LiveSettings, run_live
 from .flower_records import read_training_result, train_message
 from .profiles import configure_devices, device_profiles
@@ -110,6 +113,16 @@ def main(grid: Grid, context: Context) -> None:
 
     initial = backend.initial_adapter(config.global_rank)
     measure = bool(options["measure"])
+    checkpoint_path = str(options.get("checkpoint-path", ""))
+
+    def save_final(version: int, adapter: Adapter) -> None:
+        if version > 0:
+            save_checkpoint(Path(checkpoint_path), ModelConfig(
+                model, config.seed, int(options["max-length"]),
+                method, version, dolly=bool(options["dataset-dir"]),
+            ), adapter)
+
+    checkpoint = save_final if checkpoint_path and model in TEXT_MODELS else None
     if transport == "live":
         settings = LiveSettings(
             reply_timeout=float(options["live-reply-timeout"]),
@@ -118,11 +131,12 @@ def main(grid: Grid, context: Context) -> None:
         )
         rows = run_live(
             grid, config, settings, roster, initial, backend.evaluate, measure=measure, emit=emit,
+            save_final=checkpoint,
         )
     else:
         rows = simulate(
             config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure,
-            record_policy=emit is not None, emit=emit,
+            record_policy=emit is not None, emit=emit, save_final=checkpoint,
         )
     version = 0
     for row in rows:

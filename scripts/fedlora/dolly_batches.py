@@ -9,6 +9,16 @@ from transformers import PreTrainedTokenizerBase
 from .dolly import DollyData
 
 
+RESPONSE_MARKER = "\n\nResponse:\n"
+
+
+def dolly_prompt(instruction: str, context: str = "") -> str:
+    prompt = f"Instruction: {instruction}"
+    if context:
+        prompt += f"\nContext: {context}"
+    return prompt
+
+
 @dataclass
 class DollyBatches:
     data: DollyData
@@ -20,11 +30,8 @@ class DollyBatches:
         if index in self.encoded:
             return self.encoded[index]
         row = self.data.rows[index]
-        prompt = f"Instruction: {row.instruction}"
-        if row.context:
-            prompt += f"\nContext: {row.context}"
-        header = self.tokenizer.encode(prompt, add_special_tokens=False, verbose=False)
-        marker = self.tokenizer.encode("\n\nResponse:\n", add_special_tokens=False)
+        header = self.tokenizer.encode(dolly_prompt(row.instruction, row.context), add_special_tokens=False, verbose=False)
+        marker = self.tokenizer.encode(RESPONSE_MARKER, add_special_tokens=False)
         response = self.tokenizer.encode(row.response, add_special_tokens=False, verbose=False)
 
         # Keep the instruction and response marker even for very long responses.

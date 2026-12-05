@@ -1,0 +1,56 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from fedlora import fixture
+from fedlora.chat import available_models, parse_chat
+from fedlora.checkpoint import CHECKPOINT_NAME, ModelConfig, read_checkpoint, save_checkpoint
+from fedlora.simulation import RunConfig, TrainingResult, simulate
+
+
+class ChatTests(unittest.TestCase):
+    def test_checkpoint_contains_the_final_global_adapter_and_appears_in_chat(self):
+        config = RunConfig(ticks=2, outages="none")
+        initial = fixture.initial_adapter(config.seed, config.global_rank)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            run = output / "20261205-210000-f443aa"
+            run.mkdir()
+            path = run / CHECKPOINT_NAME
+            saved = []
+
+            def train(jobs):
+                return {job.profile.client_id: TrainingResult(fixture.train(job, config.seed)) for job in jobs}
+
+            def evaluate(adapter):
+                return fixture.evaluate(adapter, config.seed)
+
+            def finish(version, adapter):
+                model = ModelConfig("tinystories-2k", config.seed, 64, config.method, version, dolly=True)
+                save_checkpoint(path, model, adapter)
+                saved.append((model, adapter))
+
+            rows = list(simulate(config, initial, train, evaluate, save_final=finish))
+            self.assertEqual(len(saved), 1)
+            model, adapter = read_checkpoint(path)
+            self.assertEqual(model, saved[0][0])
+            self.assertEqual(model.version, rows[-1]["version"])
+            self.assertEqual(evaluate(adapter), evaluate(saved[0][1]))
+            for layer, factors in saved[0][1].items():
+                np.testing.assert_array_equal(adapter[layer].a, factors.a)
+                np.testing.assert_array_equal(adapter[layer].b, factors.b)
+            entry = next(model for model in available_models(output) if model.checkpoint)
+            self.assertEqual(entry.id, f"run:{run.name}")
+            self.assertTrue(entry.describe()["dolly"])
+
+    def test_chat_validates_turn_order_and_generation_options(self):
+        payload = {"model": "base:tinystories", "messages": [{"role": "user", "text": "Once upon a time"}]}
+        self.assertEqual(parse_chat(payload)[2:], (48, 0.8))
+        with self.assertRaisesRegex(ValueError, "end with a user"):
+            parse_chat(payload | {"messages": payload["messages"] + [{"role": "assistant", "text": "The end"}]})
+        with self.assertRaisesRegex(ValueError, "alternating"):
+            parse_chat(payload | {"messages": [{"role": "assistant", "text": "The end"}]})
+        with self.assertRaisesRegex(ValueError, "Max tokens"):
+            parse_chat(payload | {"max_tokens": True})

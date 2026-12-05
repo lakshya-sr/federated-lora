@@ -99,6 +99,7 @@ class TrainingResult:
 
 TrainBatch = Callable[[Sequence[Job]], dict[int, TrainingResult]]
 Evaluate = Callable[[Adapter], dict[str, float | int]]
+SaveFinal = Callable[[int, Adapter], None]
 
 
 def apply_updates(
@@ -253,6 +254,7 @@ def simulate(
     time_aggregation: bool = False,
     outage_seed: int | None = None,
     emit: EventSink | None = None,
+    save_final: SaveFinal | None = None,
 ) -> Iterator[dict]:
     if profiles is None:
         profiles = device_profiles(fixed_rank=config.fixed_rank)
@@ -354,3 +356,5 @@ def simulate(
             } if measure or time_aggregation or config.method in ("ffa-lora", "flora", "flexlora") else {}),
             **metrics,
         }
+    if save_final is not None:
+        save_final(buffer.version, buffer.current)
