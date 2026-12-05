@@ -145,9 +145,9 @@
           <div id="settings-lock" class="notice informational" hidden>A run is active. Settings are locked until it ends.</div>
           <div class="presets">
             <span>Presets</span>
-            <button class="button ghost small preset" data-preset="trace" type="button">Quick trace</button>
+            <button class="button ghost small preset" data-preset="trace" type="button">Fixture smoke test</button>
             <button class="button ghost small preset" data-preset="live" type="button">Live arrivals</button>
-            <button class="button ghost small preset" data-preset="dolly" type="button">Dolly splits</button>
+            <button class="button ghost small preset" data-preset="dolly" type="button">TinyStories + Dolly</button>
           </div>
           <form id="settings-form">
             <fieldset id="settings-fields">
@@ -155,7 +155,7 @@
                 <article class="card settings-card">
                   <header class="panel-header"><div><h2>Training</h2><p>Backbone, precision, and local optimization</p></div></header>
                   <div class="fields">
-                    <label>Model<select name="model"><option value="fixture">Linear LoRA fixture</option><option value="gpt-neo">Tiny GPT-Neo · ~125K</option><option value="tinystories">TinyStories · ~3.75M</option><option value="tinystories-2k">TinyStories 2K · Dolly</option></select></label>
+                    <label>Model<select name="model"><option value="fixture">Linear LoRA fixture</option><option value="gpt-neo">Tiny GPT-Neo · ~125K</option><option value="tinystories">TinyStories · pretrained · ~3.75M</option></select></label>
                     <label>Precision<select name="precision-profile"><option value="fp32">FP32</option><option value="fp16">FP16</option><option value="mixed">Mixed FP16 / NF4</option></select></label>
                     <label class="wide" id="dataset-setting">Dolly split directory<input name="dataset-dir" list="datasets" placeholder="outputs/dolly-seed17" autocomplete="off"><datalist id="datasets"></datalist></label>
                     <label>Training ticks<input name="ticks" type="number" min="1" max="100" step="1" required></label>

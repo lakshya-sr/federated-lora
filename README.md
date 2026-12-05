@@ -53,18 +53,18 @@ After installing the Flower dependencies above, run from the repository root.
 python -m fedlora.dashboard
 ```
 
-Open [the local training console](http://127.0.0.1:8765). Use **Start run**
-for the bundled NumPy smoke test or **Run settings** to select a model,
-aggregation method, precision, and transport. You can set each device's
-rank, step budget, and delay where the selected method supports them.
-**Stop run** ends the current Flower run.
+Open [the local training console](http://127.0.0.1:8765). **Start run**
+fine-tunes the full pretrained TinyStories model with federated LoRA on a
+prepared Dolly split. Install the training extra and prepare the split using
+the instructions below. The console preselects the first prepared split under
+`outputs/`. Use **Run settings** to change the split, aggregation method,
+precision, transport, and supported device settings. **Stop run** ends the
+current Flower run.
 
-The **Quick trace** preset runs real Flower clients against a seeded outage
-schedule. **Live arrivals** uses actual Flower replies, timeouts, and server
-commits across versions. **Dolly splits** uses a prepared split directory and
-the optional training dependencies described below. Start with a trace for
-a validation curve at server commits. In live-arrival mode, validation runs
-at the beginning and end.
+**Fixture smoke test** runs the bundled NumPy task through real Flower clients
+against a seeded outage schedule. **Live arrivals** runs TinyStories with
+actual Flower reply timing and timeouts. Trace mode evaluates server commits,
+and live-arrival mode evaluates the beginning and end of the run.
 
 The console hosts one run at a time and starts its own local SuperLink.
 The overview shows actual optimizer steps and upload activity. **Inspect merge**
@@ -75,8 +75,8 @@ Use `--port` to change the dashboard port or `--output` to change this directory
 
 ### Chat with a model
 
-Open **Chat** in the dashboard. Choose **TinyStories · pretrained** to
-generate a story continuation immediately after the checkpoint loads. With
+Open **Chat** in the dashboard. The default **TinyStories · pretrained**
+choice generates a story continuation after the full model loads. With
 the optional training dependencies installed, inference runs locally on CPU
 and streams text as it is generated. You can control the token limit and
 temperature, send follow-ups, and stop a response.
@@ -91,8 +91,7 @@ Restart the dashboard process after updating the code so the browser and
 backend use the same version. If a previous process still holds the port,
 stop it or launch the updated dashboard with `--port 8766`.
 
-Completed dashboard runs with a TinyStories model and at least one server
-commit save `global-adapter.npz` beside their other run records. Use **Chat
+Completed dashboard runs with at least one TinyStories server commit save `global-adapter.npz` beside their other run records. Use **Chat
 with adapter** on the run overview, or select a saved checkpoint in Chat
 after restarting the dashboard. The chat client uses the training prompt
 format for Dolly runs. The NumPy fixture and synthetic GPT-Neo use no text
@@ -391,8 +390,8 @@ bash scripts/demo.sh
 bash scripts/demo.sh outputs/dolly-seed17
 ```
 
-The first command uses the synthetic fixture. The second uses the prepared
-split and runs TinyStories 2K with the same burst schedule. The Flower log
+The first command uses the synthetic fixture. The second fine-tunes the full
+pretrained TinyStories model on the prepared split with the same burst schedule. The Flower log
 shows dropped uploads, stale accepted replies, and leave-one-out influence.
 
 ## Run the paired dropout pilot

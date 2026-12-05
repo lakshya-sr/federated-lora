@@ -16,7 +16,7 @@ from fedlora.telemetry import file_sink
 class DashboardTests(unittest.TestCase):
     def test_settings_transfer_profile_overrides_to_flower(self):
         root = Path.cwd()
-        settings = validate_settings({"method": "fedit", "device-steps": [3, 2, 5, 1, 2]}, root)
+        settings = validate_settings({"model": "fixture", "method": "fedit", "device-steps": [3, 2, 5, 1, 2]}, root)
         self.assertEqual(settings["device-ranks"], [8] * 5)
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -34,6 +34,20 @@ class DashboardTests(unittest.TestCase):
             validate_settings({"transport-mode": "live", "method": "fedit"}, root)
         with self.assertRaisesRegex(ValueError, "Seeded outages"):
             validate_settings({"transport-mode": "live", "outages": "bursty"}, root)
+
+    def test_dashboard_defaults_to_full_tinystories_with_a_prepared_split(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, "prepared Dolly split"):
+                validate_settings({}, root)
+            split = root / "outputs" / "dolly-seed17"
+            split.mkdir(parents=True)
+            for name in ("dataset.jsonl", "splits.json"):
+                (split / name).touch()
+            settings = validate_settings({}, root)
+            self.assertEqual(settings["model"], "tinystories")
+            self.assertEqual(settings["dataset-dir"], str(split))
+            self.assertEqual(settings["max-length"], 128)
 
     def test_worker_progress_is_reported_without_changing_the_adapter(self):
         profile = device_profiles()[0]

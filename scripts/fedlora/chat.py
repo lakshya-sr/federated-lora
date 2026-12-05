@@ -35,7 +35,6 @@ class ChatModel:
 
 def available_models(output: Path) -> Iterator[ChatModel]:
     yield ChatModel("base:tinystories", ModelConfig("tinystories", seed=17, context=256))
-    yield ChatModel("base:tinystories-2k", ModelConfig("tinystories-2k", seed=17, context=128))
     for path in sorted(output.glob(f"*/{CHECKPOINT_NAME}"), reverse=True):
         if not RUN_DIRECTORY.fullmatch(path.parent.name):
             continue
@@ -44,7 +43,8 @@ def available_models(output: Path) -> Iterator[ChatModel]:
         except (OSError, ValueError, TypeError, KeyError, BadZipFile) as error:
             logger.warning("checkpoint skipped run=%s error=%s", path.parent.name, type(error).__name__)
             continue
-        yield ChatModel(f"run:{path.parent.name}", config, path)
+        if config.model == "tinystories":
+            yield ChatModel(f"run:{path.parent.name}", config, path)
 
 
 def missing_training_packages() -> list[str]:

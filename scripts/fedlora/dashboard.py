@@ -31,12 +31,12 @@ from .checkpoint import CHECKPOINT_NAME
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, configure_devices, device_profiles
 
 
-MODELS = ("fixture", "gpt-neo", "tinystories", "tinystories-2k")
+MODELS = ("fixture", "gpt-neo", "tinystories")
 DEFAULTS = {
-    "model": "fixture", "method": "compact", "transport-mode": "trace",
-    "outages": "correlated", "dropout-rate": 0.3, "ticks": 6, "seed": 17,
-    "example-cap": 25, "clip-norm": 1.0, "staleness-power": 1.0,
-    "dataset-dir": "", "max-length": 64, "eval-max-examples": 24, "learning-rate": 0.005,
+    "model": "tinystories", "method": "compact", "transport-mode": "trace",
+    "outages": "correlated", "dropout-rate": 0.3, "ticks": 4, "seed": 17,
+    "example-cap": 3000, "clip-norm": 0.5, "staleness-power": 1.0,
+    "dataset-dir": "", "max-length": 128, "eval-max-examples": 24, "learning-rate": 0.005,
     "precision-profile": "fp32", "buffer-size": 3, "buffer-wait-ticks": 1,
     "max-staleness": 2, "live-reply-timeout": 120.0, "live-buffer-wait": 1.0,
     "live-reply-delay": 0.0, "measure": True, "workers": 1,
@@ -60,6 +60,14 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 RUN_ID = re.compile(r"Successfully started run (\d+)")
 STATIC = Path(__file__).with_name("dashboard_ui")
 CHAT_LOG = "chat.log"
+
+
+def prepared_dolly_splits(root: Path) -> list[str]:
+    return sorted(
+        str(path.parent.relative_to(root))
+        for path in (root / "outputs").glob("*/splits.json")
+        if path.with_name("dataset.jsonl").is_file()
+    )
 
 
 def validate_settings(request: dict, root: Path) -> dict:
@@ -104,17 +112,19 @@ def validate_settings(request: dict, root: Path) -> dict:
     if transport == "live" and settings["outages"] != "none":
         raise ValueError("Seeded outages are available in trace mode. Live arrivals use actual timeouts.")
     dataset = settings["dataset-dir"]
+    if model == "tinystories" and "dataset-dir" not in request:
+        dataset = next(iter(prepared_dolly_splits(root)), "")
     if not isinstance(dataset, str) or any(ord(char) < 32 for char in dataset):
         raise ValueError("Enter a local Dolly split directory.")
     if dataset:
-        if model not in ("tinystories", "tinystories-2k"):
+        if model != "tinystories":
             raise ValueError("Prepared Dolly splits require a TinyStories model.")
         path = (root / Path(dataset).expanduser()).resolve()
         if not all((path / file).is_file() for file in ("dataset.jsonl", "splits.json")):
             raise ValueError("The Dolly split directory needs dataset.jsonl and splits.json.")
         settings["dataset-dir"] = str(path)
-    elif model == "tinystories-2k":
-        raise ValueError("Select a prepared Dolly split directory for TinyStories 2K.")
+    elif model == "tinystories":
+        raise ValueError("Select a prepared Dolly split directory for TinyStories training.")
     return settings
 
 
@@ -379,13 +389,9 @@ def handler_for(manager: RunManager):
         def do_GET(self):
             url = urlsplit(self.path)
             if url.path == "/api/options":
-                root = manager.app.parent
-                splits = sorted(
-                    str(path.parent.relative_to(root))
-                    for path in (root / "outputs").glob("*/splits.json")
-                    if path.with_name("dataset.jsonl").is_file()
-                )
-                self.send_json({"defaults": DEFAULTS, "datasets": splits})
+                splits = prepared_dolly_splits(manager.app.parent)
+                defaults = DEFAULTS | {"dataset-dir": splits[0] if splits else ""}
+                self.send_json({"defaults": defaults, "datasets": splits})
             elif url.path == "/api/chat/models":
                 missing = missing_training_packages()
                 models = [model.describe() for model in available_models(manager.output)]

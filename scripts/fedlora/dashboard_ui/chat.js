@@ -103,8 +103,9 @@ async function refreshChatModels(runId) {
       return group;
     }));
     chatSelect.value = checkpoints.find((model) => model.run_id === runId)?.id
+      || (runId === "latest" ? checkpoints[0]?.id : undefined)
       || chatModels.find((model) => model.id === previousSource)?.id
-      || checkpoints[0]?.id || baseModels[0]?.id;
+      || baseModels[0]?.id;
     describeChatModel();
     const missing = options.missing?.join(", ");
     const setup = `${missing ? `Missing packages: ${missing}. ` : ""}Install the training extra with python -m pip install -e './scripts[training]'.`;

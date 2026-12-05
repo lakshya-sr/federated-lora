@@ -28,7 +28,7 @@ class ChatTests(unittest.TestCase):
                 return fixture.evaluate(adapter, config.seed)
 
             def finish(version, adapter):
-                model = ModelConfig("tinystories-2k", config.seed, 64, config.method, version, dolly=True)
+                model = ModelConfig("tinystories", config.seed, 64, config.method, version, dolly=True)
                 save_checkpoint(path, model, adapter)
                 saved.append((model, adapter))
 
@@ -44,6 +44,12 @@ class ChatTests(unittest.TestCase):
             entry = next(model for model in available_models(output) if model.checkpoint)
             self.assertEqual(entry.id, f"run:{run.name}")
             self.assertTrue(entry.describe()["dolly"])
+
+            legacy = output / "20261205-210001-f443aa"
+            legacy.mkdir()
+            legacy_config = ModelConfig("tinystories-2k", config.seed, 64, version=1, dolly=True)
+            save_checkpoint(legacy / CHECKPOINT_NAME, legacy_config, adapter)
+            self.assertEqual([item.id for item in available_models(output)], ["base:tinystories", entry.id])
 
     def test_chat_validates_turn_order_and_generation_options(self):
         payload = {"model": "base:tinystories", "messages": [{"role": "user", "text": "Once upon a time"}]}
@@ -63,5 +69,5 @@ class ChatTests(unittest.TestCase):
             (run / CHECKPOINT_NAME).write_bytes(b"invalid checkpoint")
             with self.assertLogs("fedlora.chat", level="WARNING") as warnings:
                 ids = [model.id for model in available_models(output)]
-            self.assertEqual(ids, ["base:tinystories", "base:tinystories-2k"])
+            self.assertEqual(ids, ["base:tinystories"])
             self.assertIn(f"checkpoint skipped run={run.name}", warnings.output[0])

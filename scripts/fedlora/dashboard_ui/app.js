@@ -235,9 +235,12 @@ function syncSettings(event) {
   for (const option of field("method").options) option.disabled = live && !buffered(option.value);
   const method = field("method").value;
   if (model === "fixture") field("precision-profile").value = "fp32";
-  const showDataset = model.startsWith("tinystories");
+  const showDataset = model === "tinystories";
   if (!showDataset) field("dataset-dir").value = "";
-  field("dataset-dir").required = model === "tinystories-2k";
+  else if (!field("dataset-dir").value && event?.target.name === "model") {
+    field("dataset-dir").value = defaults["dataset-dir"];
+  }
+  field("dataset-dir").required = showDataset;
   $("dataset-setting").hidden = !showDataset;
   field("precision-profile").disabled = model === "fixture";
   field("dropout-rate").disabled = field("outages").value === "none";
@@ -553,7 +556,7 @@ function route() {
   }
   if (page === "chat") {
     if (typeof refreshChatModels === "function") {
-      refreshChatModels(section === "latest" ? run?.id : undefined);
+      refreshChatModels(section === "latest" ? (run?.id || "latest") : undefined);
     } else {
       showChatCatalogNotice("This dashboard process cannot serve Chat. Restart it, then reload this page.", "Chat unavailable", true);
       $("retry-models").onclick = () => location.reload();
@@ -715,8 +718,8 @@ async function initialize() {
       if (button.dataset.preset === "live") {
         settings = { ...defaults, "transport-mode": "live", outages: "none", "live-reply-delay": 2, workers: 3, ticks: 4 };
       }
-      if (button.dataset.preset === "dolly") {
-        settings = { ...defaults, model: "tinystories-2k", "dataset-dir": options.datasets[0] || "", "example-cap": 3000, "clip-norm": 0.5, ticks: 4 };
+      if (button.dataset.preset === "trace") {
+        settings = { ...defaults, model: "fixture", "dataset-dir": "", "example-cap": 25, "clip-norm": 1, ticks: 6 };
       }
       loadSettings(settings);
       if (!run) data = freshData(settings);
