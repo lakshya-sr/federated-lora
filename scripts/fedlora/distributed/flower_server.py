@@ -1,0 +1,153 @@
+"""ServerApp transport for the shared five-device experiment."""
+
+import json
+import logging
+from dataclasses import asdict
+from pathlib import Path
+from itertools import cycle, islice
+from collections.abc import Sequence
+
+from flwr.app import Context
+from flwr.serverapp import Grid, ServerApp
+
+from ..adapters import Adapter
+from ..backends import get_backend
+from ..baselines import FIXED_RANK_METHODS
+from ..checkpoint import TEXT_MODELS, ModelConfig, save_checkpoint
+from ..flower_live import LiveSettings, run_live
+from ..flower_records import read_training_result, train_message
+from ..profiles import configure_devices, device_profiles
+from ..simulation import Job, RunConfig, TrainingResult, simulate
+from ..telemetry import file_sink
+
+
+app = ServerApp()
+logger = logging.getLogger(__name__)
+
+
+@app.main()
+def main(grid: Grid, context: Context) -> None:
+    options = context.run_config
+    emit = file_sink(str(options.get("telemetry-path", "")))
+    model = str(options["model"])
+    precision_profile = str(options.get("precision-profile", "fp32"))
+    if model == "fixture" and precision_profile != "fp32":
+        raise ValueError("precision-profile requires language-model training")
+    method = str(options["method"])
+    transport = str(options["transport-mode"])
+    if transport not in ("trace", "live"):
+        raise ValueError("transport-mode must be trace or live")
+    config = RunConfig(
+        seed=int(options["seed"]),
+        ticks=int(options["ticks"]),
+        method=method,
+        outages=str(options["outages"]),
+        dropout_rate=float(options["dropout-rate"]),
+        global_rank=8 if method in FIXED_RANK_METHODS else 16,
+        buffer_size=int(options["buffer-size"]),
+        max_age=int(options["max-staleness"]),
+        max_wait=int(options.get("buffer-wait-ticks", 1)),
+        example_cap=int(options["example-cap"]),
+        clip_norm=float(options["clip-norm"]),
+        staleness_power=float(options["staleness-power"]),
+    )
+    backend = get_backend(
+        model,
+        config.seed,
+        dataset_dir=str(options["dataset-dir"]),
+        max_length=int(options["max-length"]),
+        eval_max_examples=int(options["eval-max-examples"]),
+        learning_rate=float(options["learning-rate"]),
+    )
+    nodes = sorted(grid.get_node_ids())
+    counts = backend.counts
+    if options["dataset-dir"]:
+        if len(nodes) != len(counts):
+            raise ValueError(f"the prepared split expects {len(counts)} Flower nodes, got {len(nodes)}")
+    else:
+        counts = tuple(islice(cycle(counts), len(nodes)))
+    profiles = device_profiles(
+        fixed_rank=config.fixed_rank,
+        counts=counts,
+        precision_profile=precision_profile,
+    )
+    profiles = configure_devices(
+        profiles, str(options.get("device-ranks", "")), str(options.get("device-steps", "")),
+        str(options.get("device-delays", "")), fixed_rank=config.fixed_rank,
+    )
+    roster = dict(zip(nodes, profiles, strict=True))
+    if emit is not None:
+        emit({"event": "roster", "profiles": [asdict(profile) for profile in profiles]})
+
+    def train_batch(jobs: Sequence[Job]) -> dict[int, TrainingResult]:
+        by_client = {job.profile.client_id: job for job in jobs}
+        requests = [train_message(node, by_client[profile.client_id]) for node, profile in roster.items()]
+
+        if emit is not None:
+            for job in jobs:
+                emit({
+                    "event": "dispatch", "client": job.profile.client_id, "attempt": job.tick,
+                    "dispatch_version": job.version, "adapter_download_bytes": job.download_bytes(),
+                })
+        trained = {}
+        failures = {}
+        for response in grid.send_and_receive(requests, timeout=120):
+            profile = roster.get(response.metadata.src_node_id)
+            if profile is None or profile.client_id in trained:
+                continue
+            if not response.has_content():
+                if response.has_error():
+                    failures[profile.client_id] = ("client-error", response.error.reason)
+                continue
+            try:
+                trained[profile.client_id] = read_training_result(
+                    response, by_client[profile.client_id]
+                )
+            except (KeyError, TypeError, ValueError) as error:
+                failures[profile.client_id] = ("invalid", str(error))
+                logger.warning("Rejected training reply from client %s: %s", profile.client_id, error)
+        if emit is not None:
+            for client_id in sorted(by_client.keys() - trained.keys()):
+                job = by_client[client_id]
+                status, reason = failures.get(client_id, ("missing", ""))
+                emit({
+                    "event": "result", "status": status, "reason": reason, "client": client_id,
+                    "attempt": job.tick, "dispatch_version": job.version,
+                })
+        return trained
+
+    initial = backend.initial_adapter(config.global_rank)
+    measure = bool(options["measure"])
+    checkpoint_path = str(options.get("checkpoint-path", ""))
+
+    def save_final(version: int, adapter: Adapter) -> None:
+        if version > 0:
+            save_checkpoint(Path(checkpoint_path), ModelConfig(
+                model, config.seed, int(options["max-length"]),
+                method, version, dolly=bool(options["dataset-dir"]),
+            ), adapter)
+
+    checkpoint = save_final if checkpoint_path and model in TEXT_MODELS else None
+    if transport == "live":
+        settings = LiveSettings(
+            reply_timeout=float(options["live-reply-timeout"]),
+            buffer_wait=float(options["live-buffer-wait"]),
+            reply_delay=float(options["live-reply-delay"]),
+        )
+        rows = run_live(
+            grid, config, settings, roster, initial, backend.evaluate, measure=measure, emit=emit,
+            save_final=checkpoint,
+        )
+    else:
+        rows = simulate(
+            config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure,
+            record_policy=emit is not None, emit=emit, save_final=checkpoint,
+        )
+    version = 0
+    for row in rows:
+        print(json.dumps(row, sort_keys=True), flush=True)
+        if emit is not None:
+            emit({"event": "initial" if row.get("tick") == -1 else "tick", **row})
+            version = row.get("version", version)
+    if emit is not None and transport == "trace":
+        emit({"event": "final", "version": version})

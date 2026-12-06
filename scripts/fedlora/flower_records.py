@@ -3,6 +3,7 @@
 from flwr.app import Array, ArrayRecord, ConfigRecord, Message, RecordDict
 
 from .adapters import Adapter, Factors, a_digest
+from .aggregation import METHODS
 from .simulation import Job, TrainingResult
 
 
@@ -50,12 +51,12 @@ def train_message(
             "method": job.method,
         }),
     })
-    if job.method == "flora":
+    if METHODS[job.method].reset_local:
         if job.backbone_delta is not None:
             request["backbone-delta"] = encode_adapter(job.backbone_delta)
     else:
-        request["adapter"] = encode_adapter(job.initial, only_b=job.method == "ffa-lora")
-        if job.method == "ffa-lora":
+        request["adapter"] = encode_adapter(job.initial, only_b=METHODS[job.method].shared_basis)
+        if METHODS[job.method].shared_basis:
             request.config_records["job"]["shared-a-digest"] = a_digest(job.initial)
     return Message(request, node, "train", ttl=ttl, group_id=str(job.tick))
 
@@ -76,7 +77,7 @@ def read_training_result(response: Message, job: Job) -> TrainingResult:
     return TrainingResult(
         decode_adapter(
             response.content.array_records["adapter"],
-            shared_a=job.initial if job.method == "ffa-lora" else None,
+            shared_a=job.initial if METHODS[job.method].shared_basis else None,
         ),
         input_tokens,
         supervised_tokens,
