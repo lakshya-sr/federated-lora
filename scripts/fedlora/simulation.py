@@ -8,11 +8,9 @@ from time import perf_counter
 
 import numpy as np
 
-from .adapters import Adapter, Factors, check_adapter, payload_bytes, project, refactor, stack, update_norm
-from .baselines import (
-    FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS, flexlora, fresh_adapter,
-    padded_factor_mean, stack_flora,
-)
+from .adapters import Adapter, check_adapter, payload_bytes, project
+from .aggregation import FEDERATED_METHODS, METHODS, Merge
+from .aggregation.flora import fresh_adapter
 from .influence import CommitMeasurement, adapter_distance
 from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads, precision_metadata
 from .telemetry import EventSink
@@ -49,11 +47,11 @@ class RunConfig:
 
     @property
     def fixed_rank(self) -> int | None:
-        return self.global_rank if self.method in FIXED_RANK_METHODS else None
+        return self.global_rank if METHODS[self.method].fixed_rank else None
 
     @property
     def synchronous(self) -> bool:
-        return self.method in ROUND_METHODS
+        return METHODS[self.method].synchronous
 
 
 @dataclass(frozen=True)
@@ -67,18 +65,18 @@ class Job:
 
     def validate(self, trained: Adapter) -> None:
         check_adapter(trained, self.initial)
-        if self.method == "ffa-lora" and any(
+        if METHODS[self.method].shared_basis and any(
             not np.array_equal(trained[name].a, factors.a) for name, factors in self.initial.items()
         ):
             raise ValueError("FFA-LoRA client changed a frozen A factor")
 
     def upload_bytes(self, trained: Adapter) -> int:
-        if self.method == "ffa-lora":
+        if METHODS[self.method].shared_basis:
             return sum(factors.b.nbytes for factors in trained.values())
         return payload_bytes(trained)
 
     def download_bytes(self) -> int:
-        if self.method == "flora":
+        if METHODS[self.method].reset_local:
             return payload_bytes(self.backbone_delta) if self.backbone_delta is not None else 0
         return self.upload_bytes(self.initial)
 
@@ -110,56 +108,7 @@ def apply_updates(
     *,
     policy_log: dict[int, dict[str, float]] | None = None,
 ) -> Adapter:
-    if config.synchronous:
-        total = sum(reply.job.profile.examples for reply in replies)
-        clients = [(reply.job.profile.examples / total, reply.trained) for reply in replies]
-        if config.method == "flora":
-            return stack_flora(current if version else None, clients)
-        if config.method == "flexlora":
-            return flexlora(clients, config.global_rank)
-        if config.method == "fedit-padded":
-            return padded_factor_mean(clients, config.global_rank)
-        return {
-            name: Factors(
-                factors.a if config.method == "ffa-lora" else sum(weight * adapter[name].a for weight, adapter in clients),
-                sum(weight * adapter[name].b for weight, adapter in clients),
-            )
-            for name, factors in current.items()
-        }
-
-    counts = [reply.job.profile.examples for reply in replies]
-    if config.example_cap:
-        counts = [min(count, config.example_cap) for count in counts]
-    total = sum(counts)
-    weighted_deltas = []
-    for count, reply in zip(counts, replies):
-        delta = {
-            name: stack([(1.0, reply.trained[name]), (-1.0, dispatched)])
-            for name, dispatched in reply.job.initial.items()
-        }
-        base_weight = count / total
-        discount = (1 + version - reply.job.version) ** -config.staleness_power
-        norm = update_norm(delta) if config.clip_norm or policy_log is not None else 0.0
-        clip_factor = config.clip_norm / norm if 0 < config.clip_norm < norm else 1.0
-        weight = base_weight * discount * clip_factor
-        if policy_log is not None:
-            policy_log[reply.job.profile.client_id] = {
-                "base_weight": base_weight,
-                "staleness_factor": discount,
-                "clip_factor": clip_factor,
-                "update_norm": norm,
-                "effective_weight": weight,
-            }
-        weighted_deltas.append((weight, delta))
-
-    return {
-        name: refactor(
-            stack([(1.0, factors)] + [(weight, delta[name]) for weight, delta in weighted_deltas]),
-            config.global_rank,
-            compact=config.method == "compact",
-        )
-        for name, factors in current.items()
-    }
+    return METHODS[config.method].aggregate(Merge(current, version, replies, config, policy_log))
 
 
 class UpdateBuffer:
@@ -174,15 +123,9 @@ class UpdateBuffer:
         self._replies: dict[int, Reply] = {}
 
     def job(self, profile: Profile, tick: int) -> Job:
-        if self.config.method == "flora":
+        if METHODS[self.config.method].reset_local:
             initial = fresh_adapter(self.current, profile.rank, self.config.seed, tick, profile.client_id)
-            return Job(profile, tick, self.version, initial, "flora", self.current if self.version else None)
-        if self.config.method == "fedit-padded":
-            initial = {
-                name: Factors(factors.a[:profile.rank].copy(), factors.b[:, :profile.rank].copy())
-                for name, factors in self.current.items()
-            }
-            return Job(profile, tick, self.version, initial, self.config.method)
+            return Job(profile, tick, self.version, initial, self.config.method, self.current if self.version else None)
         return Job(profile, tick, self.version, project(self.current, profile.rank), self.config.method)
 
     def has_client(self, client_id: int) -> bool:
