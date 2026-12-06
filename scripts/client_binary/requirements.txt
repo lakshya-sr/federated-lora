@@ -1,0 +1,11 @@
+# Install the CPU wheel of torch==2.15.0 for the target before these packages.
+accelerate==1.16.0
+huggingface-hub==0.36.2
+numpy==2.5.5
+peft==0.22.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+safetensors==0.8.0
+setuptools==78.1.0
+tokenizers==0.22.2
+transformers==4.57.6

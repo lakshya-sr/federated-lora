@@ -194,6 +194,21 @@ to set how long the server waits for an update. A client retries interrupted
 TCP requests. Set `--session-file` on persistent devices to retain the
 same session across a process restart during a run.
 
+### Run a packaged client
+
+Run **Package TCP client** in GitHub Actions, or build it locally using the
+[binary build instructions](scripts/client_binary/README.md). Download and
+extract the artifact for the device's operating system and architecture.
+The device can run the executable without a Python install or this repository.
+
+```sh
+./fedlora-client --host 192.168.1.20 --port 5100 --id laptop-a --rank 4 --steps 2
+```
+
+On Windows, use `.\fedlora-client.exe` with the same flags. For the TinyStories
+server below, add `--train-file client-001.jsonl`. The client downloads the pinned
+model on first use or reads it from the local Hugging Face cache.
+
 ### Train TinyStories with separate shards
 
 For the public benchmark, export client training shards and a separate
