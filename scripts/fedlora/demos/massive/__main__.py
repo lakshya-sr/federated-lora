@@ -13,8 +13,8 @@ from uuid import uuid4
 from ...telemetry import file_sink
 from ..processes import listening_port
 from .data import download, partition, read, write
-from .runtime import ADAPTER, BASE, CACHE, DEFAULTS, EVENTS, MANIFEST, METHODS, RESULTS
-from .runtime import build_model, evaluate_final, host, validate, work
+from .runtime import ADAPTER, CACHE, DEFAULTS, EVENTS, MANIFEST, METHODS, RESULTS
+from .runtime import evaluate_final, host, validate, work
 
 
 def demo(directory: Path, cache: Path, dataset_file: Path | None, settings: dict) -> None:
@@ -29,18 +29,13 @@ def demo(directory: Path, cache: Path, dataset_file: Path | None, settings: dict
         read(dataset_file or download(cache)), settings["clients"], settings["seed"],
     )
     (directory / MANIFEST).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    write(directory / "calibration.jsonl", calibration)
     for device, rows in shards.items():
         shard = directory / "devices" / device
         shard.mkdir(parents=True)
         write(shard / "train.jsonl", rows)
     for split, rows in holdouts.items():
         write(directory / f"{split}.jsonl", rows)
-    print(f"Fitting the frozen-encoder baseline head on {len(calibration):,} training examples", flush=True)
-    model = build_model(data["labels"], settings["seed"], cache)
-    model.fit_head(calibration, directory / BASE)
-    emit({"event": "prepared", "parameters": model.parameters, **data})
-    del model
-
     command = [sys.executable, "-m", __package__, "--output", str(directory), "--cache", str(cache)]
     for key, value in settings.items():
         command.extend((f"--{key}", str(value)))

@@ -89,8 +89,13 @@ def host(directory: Path, cache: Path, rounds: int, seed: int, method: str) -> N
 
     dataset = manifest(directory)
     model = build_model(dataset["labels"], seed, cache)
-    model.load_head(directory / BASE)
+    if not (directory / BASE).exists():
+        calibration = read(directory / "calibration.jsonl")
+        print(f"Fitting the frozen-encoder baseline head on {len(calibration):,} training examples", flush=True)
+        model.fit_head(calibration, directory / BASE)
+        del calibration
     emit = file_sink(str(directory / EVENTS))
+    emit({"event": "prepared", "parameters": model.parameters, **dataset})
     devices = dataset["devices"]
     validation = _holdout(model, directory / "dev.jsonl", devices)
     config = RunConfig(
@@ -108,7 +113,7 @@ def host(directory: Path, cache: Path, rounds: int, seed: int, method: str) -> N
 
     serve(
         Network(("127.0.0.1", 0), min_clients=len(devices), max_clients=len(devices), join_timeout=180),
-        config, LiveSettings(reply_timeout=120, buffer_wait=3),
+        config, LiveSettings(reply_timeout=120, buffer_wait=12),
         client_options={"model": MODEL, "seed": seed},
         load_backend=lambda: Backend(model.initial_adapter, model.train, evaluate_round),
         emit=emit, save_final=save_final, measure=True, requires_local_data=True,

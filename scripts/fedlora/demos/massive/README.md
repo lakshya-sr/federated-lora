@@ -27,8 +27,9 @@ to select a different cache or `--dataset-file` to provide an existing official
 2. **Federated training.** Each of the 18 domains is assigned to one client.
    Clients receive disjoint training shards, train PEFT LoRA on the attention
    query and value projections, and upload adapter factors to the shared TCP
-   server. Ranks and local step counts vary by device. FedIT uses a common rank
-   of 8.
+   server. The training loss combines cross-entropy over local intents with
+   cross-entropy over all intents (weights 0.8 and 0.2). Ranks and local step
+   counts vary by device. FedIT uses a common rank of 8.
 3. **Evaluation.** The server reports accuracy and cross-entropy on the
    official validation split at the start and after aggregation. The final
    evaluation compares the baseline, shared adapter, and each device's

@@ -53,17 +53,24 @@ class IntentModel:
 
     @staticmethod
     def features(encoder: nn.Module, inputs: dict[str, torch.Tensor]) -> torch.Tensor:
+        length = int(inputs["attention_mask"].sum(1).max())
+        inputs = {key: value[:, :length] for key, value in inputs.items()}
         hidden = encoder(**inputs).last_hidden_state
         mask = inputs["attention_mask"].unsqueeze(-1)
         return (hidden * mask).sum(1) / mask.sum(1).clamp_min(1)
 
+    def _evaluation_features(self, encoder: nn.Module, inputs: dict[str, torch.Tensor]) -> torch.Tensor:
+        order = inputs["attention_mask"].sum(1).argsort()
+        features = torch.cat([
+            self.features(encoder, {key: value[indices] for key, value in inputs.items()})
+            for indices in order.split(64)
+        ])
+        return features[order.argsort()]
+
     def fit_head(self, rows: list[dict], path: Path) -> None:
         inputs, targets = self.batch(rows)
         with torch.no_grad():
-            features = torch.cat([
-                self.features(self.encoder, {key: value[start:start + 64] for key, value in inputs.items()})
-                for start in range(0, len(targets), 64)
-            ])
+            features = self._evaluation_features(self.encoder, inputs)
         self.head.requires_grad_(True)
         optimizer = torch.optim.AdamW(self.head.parameters(), lr=0.015)
         generator = torch.Generator().manual_seed(self.seed)
@@ -100,15 +107,21 @@ class IntentModel:
         load_adapter(encoder, job.initial)
         encoder.train()
         inputs, targets = data
+        observed = torch.unique(targets, sorted=True)
+        local_targets = torch.searchsorted(observed, targets)
         torch.manual_seed(seed + job.tick)
         generator = torch.Generator().manual_seed(seed + job.tick)
-        optimizer = torch.optim.AdamW((p for p in encoder.parameters() if p.requires_grad), lr=0.003)
+        optimizer = torch.optim.AdamW((p for p in encoder.parameters() if p.requires_grad), lr=0.002)
         token_count = example_count = 0
         for step in range(1, job.profile.steps + 1):
             indices = torch.randint(len(targets), (min(BATCH_SIZE, len(targets)),), generator=generator)
             tokens = {key: value[indices] for key, value in inputs.items()}
             optimizer.zero_grad()
-            F.cross_entropy(self.head(self.features(encoder, tokens)), targets[indices]).backward()
+            logits = self.head(self.features(encoder, tokens))
+            # Balance learning within the local label set with the shared prediction scale.
+            local_loss = F.cross_entropy(logits[:, observed], local_targets[indices])
+            global_loss = F.cross_entropy(logits, targets[indices])
+            (0.8 * local_loss + 0.2 * global_loss).backward()
             optimizer.step()
             token_count += int(tokens["attention_mask"].sum())
             example_count += len(indices)
@@ -125,10 +138,7 @@ class IntentModel:
         if adapter is not None:
             encoder = self._build(next(iter(adapter.values())).rank).eval()
             load_adapter(encoder, adapter)
-        return torch.cat([
-            self.head(self.features(encoder, {key: value[start:start + 64] for key, value in inputs.items()}))
-            for start in range(0, len(inputs["input_ids"]), 64)
-        ])
+        return self.head(self._evaluation_features(encoder, inputs))
 
     def predict(self, text: str, adapter: Adapter | None = None) -> list[dict]:
         probabilities, indices = self.logits(self.tokenize([text]), adapter).softmax(dim=-1)[0].topk(5)
