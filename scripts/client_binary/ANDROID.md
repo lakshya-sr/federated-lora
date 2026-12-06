@@ -22,6 +22,8 @@ The architecture command should print `aarch64`. Debian runs in Termux using
 ## 2. Copy and unpack the client
 
 Download `fedlora-client-linux-arm64.tar` to the phone's **Downloads** folder.
+Allow about 2 GiB of free storage for Debian, the archive copies, and the
+runtime cache created by the first launch.
 In Termux, run the following and allow storage access when prompted:
 
 ```sh
