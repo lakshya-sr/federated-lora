@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from fedlora import fixture
-from fedlora.chat import available_models, parse_chat
+from fedlora.chat import available_models, parse_chat, repeated_trigram_tokens
 from fedlora.checkpoint import CHECKPOINT_NAME, ModelConfig, read_checkpoint, save_checkpoint
 from fedlora.simulation import RunConfig, TrainingResult, simulate
 
@@ -53,7 +53,15 @@ class ChatTests(unittest.TestCase):
 
     def test_chat_validates_turn_order_and_generation_options(self):
         payload = {"model": "base:tinystories", "messages": [{"role": "user", "text": "Once upon a time"}]}
-        self.assertEqual(parse_chat(payload)[2:], (48, 0.8))
+        parsed = parse_chat(payload)
+        self.assertEqual((parsed.max_tokens, parsed.temperature), (48, 0.8))
+        self.assertEqual((parsed.prompt_mode, parsed.adapter_strength), ("story", 0.25))
+        tuned = parse_chat(payload | {"prompt_mode": "dolly", "adapter_strength": 0.65})
+        self.assertEqual((tuned.prompt_mode, tuned.adapter_strength), ("dolly", 0.65))
+        with self.assertRaisesRegex(ValueError, "Adapter strength"):
+            parse_chat(payload | {"adapter_strength": 1.1})
+        with self.assertRaisesRegex(ValueError, "Story continuation"):
+            parse_chat(payload | {"prompt_mode": "unknown"})
         with self.assertRaisesRegex(ValueError, "end with a user"):
             parse_chat(payload | {"messages": payload["messages"] + [{"role": "assistant", "text": "The end"}]})
         with self.assertRaisesRegex(ValueError, "alternating"):
@@ -71,3 +79,8 @@ class ChatTests(unittest.TestCase):
                 ids = [model.id for model in available_models(output)]
             self.assertEqual(ids, ["base:tinystories"])
             self.assertIn(f"checkpoint skipped run={run.name}", warnings.output[0])
+
+    def test_repeated_trigram_filter_only_blocks_known_completions(self):
+        self.assertEqual(repeated_trigram_tokens([1, 2]), set())
+        self.assertEqual(repeated_trigram_tokens([1, 2, 3, 1, 2, 4, 1, 2]), {3, 4})
+        self.assertEqual(repeated_trigram_tokens([1, 2, 3, 4]), set())

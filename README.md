@@ -91,12 +91,15 @@ Restart the dashboard process after updating the code so the browser and
 backend use the same version. If a previous process still holds the port,
 stop it or launch the updated dashboard with `--port 8766`.
 
-Completed dashboard runs with at least one TinyStories server commit save `global-adapter.npz` beside their other run records. Use **Chat
-with adapter** on the run overview, or select a saved checkpoint in Chat
-after restarting the dashboard. The chat client uses the training prompt
-format for Dolly runs. The NumPy fixture and synthetic GPT-Neo use no text
-tokenizer and are excluded from Chat. Runs created before checkpoint saving
-was added have no saved model to load.
+Completed dashboard runs with at least one TinyStories server commit
+save `global-adapter.npz` beside their other run records. Use **Chat with
+adapter** on the run overview or select a saved checkpoint in Chat.
+
+Saved adapters default to **Story continuation** and **25% adapter strength**.
+The strength scales the saved LoRA update during inference. **Dolly instruction**
+applies the instruction template used during training. Training evaluation
+loads the full adapter. Chat records prompt format and strength in the
+inference log.
 
 ### Receive live Flower replies
 

@@ -10,11 +10,13 @@ from pathlib import Path
 from time import perf_counter
 from zipfile import BadZipFile
 
+from .adapters import Factors
 from .checkpoint import CHECKPOINT_NAME, TEXT_MODELS, ModelConfig, read_checkpoint, read_checkpoint_config
 
 
 RUN_DIRECTORY = re.compile(r"\d{8}-\d{6}-[a-f0-9]{6}")
 MAX_RESPONSE_TOKENS = 128
+DEFAULT_ADAPTER_STRENGTH = 0.25
 logger = logging.getLogger(__name__)
 
 
@@ -30,6 +32,7 @@ class ChatModel:
             "id": self.id, "model": config.model, "name": TEXT_MODELS[config.model],
             "method": config.method, "version": config.version, "context": min(config.context, 512),
             "dolly": config.dolly, "run_id": self.checkpoint.parent.name if self.checkpoint else None,
+            "adapter_strength": DEFAULT_ADAPTER_STRENGTH if self.checkpoint else 0.0,
         }
 
 
@@ -51,7 +54,17 @@ def missing_training_packages() -> list[str]:
     return [name for name in ("torch", "transformers", "peft") if find_spec(name) is None]
 
 
-def parse_chat(payload: dict) -> tuple[str, list[dict], int, float]:
+@dataclass(frozen=True)
+class ChatRequest:
+    model: str
+    messages: list[dict]
+    max_tokens: int
+    temperature: float
+    prompt_mode: str
+    adapter_strength: float
+
+
+def parse_chat(payload: dict) -> ChatRequest:
     if not isinstance(payload, dict) or not isinstance(payload.get("model"), str):
         raise ValueError("Choose a chat model.")
     messages = payload.get("messages")
@@ -69,17 +82,28 @@ def parse_chat(payload: dict) -> tuple[str, list[dict], int, float]:
     temperature = payload.get("temperature", 0.8)
     if type(temperature) not in (float, int) or not 0 <= temperature <= 1.5:
         raise ValueError("Temperature must be from 0 to 1.5.")
-    return payload["model"], messages, max_tokens, float(temperature)
+    prompt_mode = payload.get("prompt_mode", "story")
+    if prompt_mode not in ("story", "dolly"):
+        raise ValueError("Choose Story continuation or Dolly instruction mode.")
+    strength = payload.get("adapter_strength", DEFAULT_ADAPTER_STRENGTH)
+    if type(strength) not in (float, int) or not 0 <= strength <= 1:
+        raise ValueError("Adapter strength must be between 0 and 1.")
+    return ChatRequest(payload["model"], messages, max_tokens, float(temperature), prompt_mode, float(strength))
 
 
 @lru_cache(maxsize=2)
-def load_model(source: ChatModel):
+def load_model(source: ChatModel, adapter_strength: float):
     start = perf_counter()
-    logger.info("model loading model=%s device=cpu", source.id)
+    logger.info("model loading model=%s device=cpu adapter_strength=%g", source.id, adapter_strength)
     from .language_model import LanguageModel
 
     config = source.config
-    adapter = read_checkpoint(source.checkpoint)[1] if source.checkpoint else None
+    adapter = None
+    if source.checkpoint and adapter_strength > 0:
+        _, adapter = read_checkpoint(source.checkpoint)
+        if adapter_strength != 1:
+            # LoRA applies B @ A. Scaling B scales the update while leaving the checkpoint intact.
+            adapter = {name: Factors(pair.a, pair.b * adapter_strength) for name, pair in adapter.items()}
     trainer = LanguageModel(config.model, config.seed, max_length=config.context)
     model, tokenizer = trainer.model_for_inference(adapter), trainer.tokenizer
     logger.info("model loaded model=%s seconds=%.3f", source.id, perf_counter() - start)
@@ -109,21 +133,45 @@ def prompt_tokens(tokenizer, messages: list[dict], dolly: bool, budget: int) -> 
     return instruction[:space] + marker
 
 
-def generate(source: ChatModel, messages: list[dict], max_tokens: int, temperature: float) -> Iterator[dict]:
+def repeated_trigram_tokens(tokens: list[int]) -> set[int]:
+    prefix = tuple(tokens[-2:])
+    return {
+        third for first, second, third in zip(tokens, tokens[1:], tokens[2:])
+        if (first, second) == prefix
+    }
+
+
+def generate(
+    source: ChatModel,
+    messages: list[dict],
+    max_tokens: int,
+    temperature: float,
+    *,
+    prompt_mode: str = "story",
+    adapter_strength: float = DEFAULT_ADAPTER_STRENGTH,
+) -> Iterator[dict]:
     import torch
 
-    model, tokenizer = load_model(source)
+    strength = adapter_strength if source.checkpoint else 0.0
+    model, tokenizer = load_model(source, strength)
     context = min(source.config.context, 512, model.config.max_position_embeddings)
     limit = min(max_tokens, context // 2)
-    prompt = prompt_tokens(tokenizer, messages, source.config.dolly, context - limit)
+    prompt = prompt_tokens(tokenizer, messages, prompt_mode == "dolly", context - limit)
     tokens = torch.tensor([prompt], dtype=torch.long)
     produced = []
     content = ""
     start = perf_counter()
-    yield {"type": "start", "prompt_tokens": len(prompt), "max_tokens": limit}
+    yield {
+        "type": "start", "prompt_tokens": len(prompt), "max_tokens": limit,
+        "prompt_mode": prompt_mode, "adapter_strength": strength,
+    }
     with torch.inference_mode():
         for _ in range(limit):
             logits = model(input_ids=tokens, use_cache=False).logits[0, -1].float()
+            if strength > 0:
+                repeated = repeated_trigram_tokens(produced)
+                if repeated:
+                    logits[list(repeated)] = -torch.inf
             values, indices = logits.topk(min(40, logits.numel()))
             if not content.strip() or content.endswith("\n\n"):
                 visible = [

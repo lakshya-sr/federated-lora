@@ -446,10 +446,12 @@ def handler_for(manager: RunManager):
         def stream_chat(self, payload):
             request_id = uuid4().hex[:8]
             try:
-                model_id, messages, max_tokens, temperature = parse_chat(payload)
-                source = next((model for model in available_models(manager.output) if model.id == model_id), None)
+                chat = parse_chat(payload)
+                source = next((model for model in available_models(manager.output) if model.id == chat.model), None)
                 if source is None:
                     raise ValueError("This chat model is no longer available. Choose another model.")
+                if chat.prompt_mode == "dolly" and not source.config.dolly:
+                    raise ValueError("Dolly instruction mode requires a Dolly-trained checkpoint.")
                 missing = missing_training_packages()
                 if missing:
                     raise ValueError(f"Missing chat packages: {', '.join(missing)}. Install the project's training extra.")
@@ -463,7 +465,7 @@ def handler_for(manager: RunManager):
             start = monotonic()
             chat_logger.info(
                 "request=%s model=%s generation requested turns=%d max_tokens=%d temperature=%g",
-                request_id, source.id, (len(messages) + 1) // 2, max_tokens, temperature,
+                request_id, source.id, (len(chat.messages) + 1) // 2, chat.max_tokens, chat.temperature,
             )
 
             def write(event):
@@ -476,12 +478,16 @@ def handler_for(manager: RunManager):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()
-                with closing(generate(source, messages, max_tokens, temperature)) as events:
+                with closing(generate(
+                    source, chat.messages, chat.max_tokens, chat.temperature,
+                    prompt_mode=chat.prompt_mode, adapter_strength=chat.adapter_strength,
+                )) as events:
                     for event in events:
                         if event["type"] == "start":
                             chat_logger.info(
-                                "request=%s generation started prompt_tokens=%d limit=%d",
+                                "request=%s generation started prompt_tokens=%d limit=%d mode=%s adapter_strength=%g",
                                 request_id, event["prompt_tokens"], event["max_tokens"],
+                                event["prompt_mode"], event["adapter_strength"],
                             )
                         write(event)
                         if event["type"] == "done":

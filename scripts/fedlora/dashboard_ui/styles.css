@@ -300,3 +300,7 @@ nav a[aria-current="page"] .icon-chat { background: #26201f; }
 }
 .log-switch { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .log-switch [aria-current="true"] { color: var(--orange); background: #26201f; border-color: #4b342c; }
+
+.chat-strength-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.chat-strength-label output { color: var(--orange); font-variant-numeric: tabular-nums; }
+.chat-config input[type="range"] { height: 20px; padding: 0; accent-color: var(--orange); cursor: pointer; }

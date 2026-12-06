@@ -5,11 +5,14 @@ const chatPrompt = $("chat-prompt");
 const chatSelect = $("chat-model");
 const chatTokenLimit = $("chat-tokens");
 const chatTemperature = $("chat-temperature");
+const chatMode = $("chat-mode");
+const chatStrength = $("chat-strength");
 let chatModels = [];
 let chatHistory = [];
 let chatReady = false;
 let chatRequest = 0;
 let chatController = null;
+let describedChatModel = null;
 
 const examples = {
   story: [
@@ -39,19 +42,30 @@ function chatError(message = "") {
 
 function chatControls() {
   const active = Boolean(chatController);
+  const model = selectedChatModel();
   $("send-chat").hidden = active;
-  $("send-chat").disabled = !chatReady || !selectedChatModel() || !chatPrompt.value.trim();
+  $("send-chat").disabled = !chatReady || !model || !chatPrompt.value.trim();
   $("stop-chat").hidden = !active;
   $("new-chat").disabled = active;
   chatSelect.disabled = active || !chatModels.length;
   chatTokenLimit.readOnly = active;
   chatTemperature.readOnly = active;
+  chatMode.disabled = active || !model?.dolly;
+  chatStrength.disabled = active || !model?.run_id;
   if (!active) setBadge($("chat-state"), chatReady ? "Ready" : "Unavailable", chatReady ? "good" : "neutral");
 }
 
 function describeChatModel() {
   const model = selectedChatModel();
   if (!model) return;
+  if (model.id !== describedChatModel) {
+    chatMode.value = "story";
+    chatStrength.value = Math.round((model.adapter_strength ?? 0.25) * 100);
+    describedChatModel = model.id;
+  }
+  $("chat-mode-field").hidden = !model.dolly;
+  $("chat-strength-field").hidden = !model.run_id;
+  updateChatStrength();
   $("chat-model-title").textContent = model.name;
   $("chat-model-caption").textContent = model.run_id ? `Global adapter v${model.version} · ${methods[model.method] || model.method}` : "Pretrained backbone";
   $("chat-model-info").textContent = model.run_id ? `Run ${model.run_id}` : "Original weights before federated training.";
@@ -59,10 +73,20 @@ function describeChatModel() {
   $("chat-context").textContent = `Local CPU · ${model.context} context tokens`;
   chatTokenLimit.max = Math.min(128, Math.floor(model.context / 2));
   if (Number(chatTokenLimit.value) > Number(chatTokenLimit.max)) chatTokenLimit.value = chatTokenLimit.max;
-  $("chat-hint").textContent = model.dolly
+  updatePromptExamples();
+  chatControls();
+}
+
+function updateChatStrength() {
+  $("chat-strength-value").textContent = `${chatStrength.value}%`;
+}
+
+function updatePromptExamples() {
+  const instruction = chatMode.value === "dolly";
+  $("chat-hint").textContent = instruction
     ? "Send a short instruction to this Dolly-trained adapter."
     : "Start a story and see how the model continues it.";
-  $("chat-examples").replaceChildren(...examples[model.dolly ? "instruction" : "story"].map(([label, text]) => {
+  $("chat-examples").replaceChildren(...examples[instruction ? "instruction" : "story"].map(([label, text]) => {
     const button = make("button", "button ghost small", label);
     button.type = "button";
     button.addEventListener("click", () => {
@@ -72,7 +96,6 @@ function describeChatModel() {
     });
     return button;
   }));
-  chatControls();
 }
 
 async function refreshChatModels(runId) {
@@ -145,6 +168,8 @@ function chatPayload(model, prompt) {
   const messages = [...chatHistory.slice(-16), { role: "user", text: prompt }];
   const encode = () => JSON.stringify({
     model: model.id, messages, max_tokens: Number(chatTokenLimit.value), temperature: Number(chatTemperature.value),
+    prompt_mode: model.dolly ? chatMode.value : "story",
+    adapter_strength: model.run_id ? Number(chatStrength.value) / 100 : 0,
   });
   const encoder = new TextEncoder();
   while (messages.length > 1 && encoder.encode(encode()).length > 16384) messages.splice(0, 2);
@@ -180,7 +205,8 @@ async function sendChat(event) {
   chatError();
   chatPrompt.value = "";
   chatTurn("user", "You", prompt);
-  const assistant = chatTurn("assistant", modelLabel(model), "Loading model…");
+  const title = model.run_id ? `${modelLabel(model)} · ${chatStrength.value}%` : modelLabel(model);
+  const assistant = chatTurn("assistant", title, "Loading model…");
   assistant.text.classList.add("pending");
   chatController = new AbortController();
   chatControls();
@@ -242,6 +268,8 @@ chatPrompt.addEventListener("keydown", (event) => {
   }
 });
 chatSelect.addEventListener("change", describeChatModel);
+chatMode.addEventListener("change", updatePromptExamples);
+chatStrength.addEventListener("input", updateChatStrength);
 $("retry-models").addEventListener("click", () => refreshChatModels());
 $("stop-chat").addEventListener("click", () => chatController?.abort());
 $("new-chat").addEventListener("click", () => {
