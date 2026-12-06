@@ -62,6 +62,21 @@ class SocketTransportTests(unittest.TestCase):
                 arrival, = mailbox.collect({key: task})
                 self.assertIsNotNone(arrival.result)
                 self.assertEqual(mailbox.collect({key: task}), [])
+
+                expired = Pending(profile.client_id, job, monotonic() - 6)
+                expired_key, = mailbox.dispatch([expired])
+                self.assertEqual(exchange("result", job=expired_key, arrays=result)["kind"], "ignored")
+                self.assertEqual(mailbox.collect({expired_key: expired}), [])
+
+                in_flight = Pending(profile.client_id, job, monotonic())
+                leave_key, = mailbox.dispatch([in_flight])
+                self.assertEqual(exchange("poll")["job"], leave_key)
+                self.assertEqual(exchange("leave")["kind"], "ack")
+                left, = mailbox.collect({leave_key: in_flight})
+                self.assertEqual(left.status, "disconnected")
+                self.assertEqual(exchange("result", job=leave_key, arrays=result)["kind"], "ignored")
+                self.assertEqual(exchange("poll")["kind"], "done")
+                self.assertEqual(mailbox.dispatch([in_flight]), [""])
             finally:
                 server.shutdown()
                 service.join()

@@ -2,18 +2,81 @@ import json
 import tempfile
 import tomllib
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from socket import create_connection
+from threading import Thread
+from time import monotonic, sleep
+from urllib.request import Request, urlopen
 
 import numpy as np
 
 from fedlora import fixture
-from fedlora.dashboard import validate_settings, write_run_config
+from fedlora.dashboard import RunManager, handler_for, validate_settings, write_run_config
 from fedlora.profiles import device_profiles
 from fedlora.simulation import Job, RunConfig, TrainingResult, simulate
 from fedlora.telemetry import file_sink
 
 
 class DashboardTests(unittest.TestCase):
+    def test_classifier_stop_closes_tcp_and_all_dropped_run_stays_on_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(__file__).resolve().parents[1] / "scripts"
+            manager = RunManager(app, Path(directory), "unused", "unused")
+            with ThreadingHTTPServer(("127.0.0.1", 0), handler_for(manager)) as server:
+                service = Thread(target=server.serve_forever)
+                service.start()
+                address = f"http://127.0.0.1:{server.server_port}"
+
+                def api(route, payload=None):
+                    data = json.dumps(payload).encode() if payload is not None else None
+                    request = Request(
+                        f"{address}/api/classification/{route}", data=data,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urlopen(request, timeout=5) as response:
+                        return json.load(response)
+
+                def wait_for(condition):
+                    deadline = monotonic() + 30
+                    while monotonic() < deadline:
+                        snapshot = api("run")
+                        if condition(snapshot):
+                            return snapshot
+                        self.assertNotEqual(snapshot["run"]["status"], "failed", snapshot["logs"])
+                        sleep(0.05)
+                    self.fail(f"Dashboard run did not reach the expected state: {snapshot['run']}")
+
+                try:
+                    api("run", {"rounds": 20})
+                    active = wait_for(lambda value: any(event["event"] == "client-start" for event in value["events"]))
+                    port = next(event["port"] for event in active["events"] if event["event"] == "listening")
+                    api("stop", {})
+                    stopped = wait_for(lambda value: value["run"]["status"] == "stopped")
+                    self.assertIsNone(stopped["active"])
+                    with self.assertRaises(OSError), create_connection(("127.0.0.1", port), timeout=1):
+                        pass
+
+                    api("run", {"rounds": 1, "dropout": 1})
+                    finished = wait_for(lambda value: value["run"]["status"] == "completed")
+                    self.assertNotEqual(finished["run"]["id"], active["run"]["id"])
+                    self.assertFalse(finished["run"]["checkpoint"])
+                    self.assertEqual(sum(
+                        event["event"] == "result" and event.get("status") == "dropped"
+                        for event in finished["events"]
+                    ), 3)
+                    results = api("export")
+                    self.assertEqual(results["version"], 0)
+                    self.assertEqual(results["pretrained"], results["federated"])
+                    self.assertFalse(results["adapter_saved"])
+                    prediction = api("predict", {"text": "The exchange dropped our connection."})
+                    self.assertEqual(len(prediction["base"]), 4)
+                    self.assertIsNone(prediction["shared"])
+                finally:
+                    manager.close()
+                    server.shutdown()
+                    service.join()
+
     def test_settings_transfer_profile_overrides_to_flower(self):
         root = Path.cwd()
         settings = validate_settings({"model": "fixture", "method": "fedit", "device-steps": [3, 2, 5, 1, 2]}, root)
