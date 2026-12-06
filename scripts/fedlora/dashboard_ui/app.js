@@ -27,6 +27,7 @@ let defaults;
 let run = null;
 let connected = false;
 let busy = false;
+let activeWorkload = null;
 let eventCursor = 0;
 let logCursor = 0;
 let logs = [];
@@ -489,7 +490,7 @@ function drawChart() {
 }
 
 function renderControls() {
-  const disabled = busy || run?.status === "stopping" || !connected || !defaults;
+  const disabled = busy || run?.status === "stopping" || !connected || !defaults || activeWorkload === "classification";
   for (const button of document.querySelectorAll(".run-button")) {
     button.disabled = disabled;
     const label = run?.status === "stopping" ? "Stopping…" : running() ? "Stop run" : "Start run";
@@ -512,18 +513,23 @@ function renderControls() {
     : run?.flower_id ? `Flower run ${run.flower_id}`
       : run ? `Local run ${run.id}` : "No run started";
   $("chat-trained").hidden = !run?.checkpoint;
-  $("footer-runtime").textContent = run ? `Local run ${run.id}` : "Local Flower simulation";
+  $("footer-runtime").textContent = !$("classification").hidden ? "Local TCP clients"
+    : run ? `Local run ${run.id}` : "Local Flower simulation";
 }
 
 function route() {
   const [view, section] = location.hash.slice(1).split("/");
-  const page = ["overview", "settings", "chat", "logs"].includes(view) ? view : "overview";
+  const page = ["overview", "settings", "chat", "logs", "classification"].includes(view) ? view : "overview";
   for (const el of document.querySelectorAll(".view")) el.hidden = el.id !== page;
   for (const link of document.querySelectorAll("nav [data-view]")) {
     if (link.dataset.view === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  $("location").textContent = { overview: "Overview", settings: "Run settings", chat: "Chat", logs: "Run logs" }[page];
+  $("location").textContent = {
+    overview: "Overview", settings: "Run settings", chat: "Chat", logs: "Run logs", classification: "Classification demo",
+  }[page];
+  $("rail-runtime").textContent = page === "classification" ? "TCP runtime" : "Flower runtime";
+  $("rail-mode").textContent = page === "classification" ? "Local processes" : "Local simulation";
   if (page === "overview") requestAnimationFrame(drawChart);
   if (page === "settings" && section === "devices") $("profile-settings").scrollIntoView({ block: "nearest" });
   else window.scrollTo(0, 0);
@@ -601,6 +607,7 @@ async function poll() {
   try {
     const query = new URLSearchParams({ run: run?.id || "", events: eventCursor, logs: logCursor });
     const update = await request(`/api/run?${query}`);
+    activeWorkload = update.active;
     const previousRun = run;
     run = update.run;
     const changedRun = previousRun?.id !== run?.id;

@@ -6,9 +6,11 @@
   <meta name="theme-color" content="#101115">
   <title>Federated LoRA · Training console</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/classification.css">
   <script src="/common.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/chat.js" defer></script>
+  <script src="/classification.js" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -20,6 +22,7 @@
 
       <nav aria-label="Workspace">
         <a href="#overview" data-view="overview" aria-current="page"><span class="nav-icon icon-overview" aria-hidden="true"></span>Overview</a>
+        <a href="#classification" data-view="classification"><span class="nav-icon icon-classification" aria-hidden="true"></span>Classification demo</a>
         <a href="#settings" data-view="settings"><span class="nav-icon icon-settings" aria-hidden="true"></span>Run settings</a>
         <a href="#chat" data-view="chat"><span class="nav-icon icon-chat" aria-hidden="true"></span>Chat</a>
         <a href="#logs" data-view="logs"><span class="nav-icon icon-logs" aria-hidden="true"></span>Run logs</a>
@@ -27,7 +30,7 @@
 
       <div class="rail-footer">
         <div class="server-icon" aria-hidden="true"><i></i><i></i></div>
-        <div><strong>Flower runtime</strong><small>Local simulation</small></div>
+        <div><strong id="rail-runtime">Flower runtime</strong><small id="rail-mode">Local simulation</small></div>
       </div>
     </aside>
 
@@ -205,6 +208,8 @@
             </fieldset>
           </form>
         </section>
+
+        <!-- CLASSIFICATION_PANEL -->
 
         <!-- CHAT_PANEL -->
 

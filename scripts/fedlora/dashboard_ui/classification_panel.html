@@ -1,0 +1,106 @@
+<section id="classification" class="view" aria-labelledby="class-title" hidden>
+  <div class="class-hero">
+    <div>
+      <div class="class-kicker">Text classification</div>
+      <h1 id="class-title">Incident routing across desks</h1>
+      <p>Three desks fine-tune a shared classifier on different incident categories. Compare what each desk learns on its own with what it gains from the other desks.</p>
+    </div>
+    <div class="class-model"><strong id="class-parameters">—</strong><small>Classifier parameters</small><span>3 TCP clients · LoRA on CPU</span></div>
+  </div>
+
+  <div class="notice" id="class-error" role="alert" hidden></div>
+  <form class="card class-controls" id="class-config">
+    <fieldset>
+      <label>Rounds<input name="rounds" type="number" min="1" max="20" required></label>
+      <label>Aggregation<select name="method"><option value="compact">Compact SVD</option><option value="dense">Dense SVD</option><option value="fedit">FedIT</option></select></label>
+      <label>Dropout (%)<input name="dropout" type="number" min="0" max="100" required></label>
+      <label>Seed<input name="seed" type="number" min="0" max="4294967295" required></label>
+    </fieldset>
+    <div class="actions">
+      <button id="class-stop" class="button secondary" type="button" hidden><span class="stop-icon" aria-hidden="true"></span>Stop</button>
+      <button id="class-start" class="button primary" type="submit" disabled><span class="play-icon" aria-hidden="true"></span>Run demo</button>
+    </div>
+    <span id="class-busy-note" class="class-busy-note" hidden>Finish the active Flower run to start this demo.</span>
+  </form>
+
+  <ol class="class-phases" aria-label="Demo stages">
+    <li class="card" id="class-phase-base">
+      <div><strong>Pretrained evaluation</strong><small>Score the frozen base on each desk’s holdout.</small></div>
+      <span class="badge neutral"><i></i>Waiting</span>
+    </li>
+    <li class="card" id="class-phase-train">
+      <div><strong>Distributed training</strong><small>Send adapter updates to the server over TCP.</small></div>
+      <span class="badge neutral"><i></i>Waiting</span>
+    </li>
+    <li class="card" id="class-phase-eval">
+      <div><strong>Final evaluation</strong><small>Compare the shared adapter with local-only controls.</small></div>
+      <span class="badge neutral"><i></i>Waiting</span>
+    </li>
+  </ol>
+
+  <div class="class-metrics">
+    <article class="card metric"><div class="metric-label">Pretrained accuracy</div><strong id="class-base-accuracy">—</strong><small id="class-base-loss">On all desk holdouts</small></article>
+    <article class="card metric"><div class="metric-label">Shared accuracy</div><strong id="class-shared-accuracy">—</strong><small id="class-shared-loss">On the same holdouts</small></article>
+    <article class="card metric"><div class="metric-label">Shared unseen-label accuracy</div><strong id="class-unseen-accuracy">—</strong><small id="class-unseen-reference">On labels missing from each desk’s training data</small></article>
+    <article class="card metric"><div class="metric-label">Adapter uplink</div><strong id="class-bytes">—</strong><small id="class-uploads">Across all successful uploads</small></article>
+  </div>
+
+  <div class="class-live">
+    <article class="card" aria-labelledby="class-devices-title">
+      <header class="panel-header"><div><h2 id="class-devices-title">Device training</h2><p>Each desk has two locally observed labels</p></div></header>
+      <div id="class-device-list" class="class-device-list"></div>
+    </article>
+    <article class="card" aria-labelledby="class-server-title">
+      <header class="panel-header"><div><h2 id="class-server-title">Server aggregation</h2><p id="class-method">Compact SVD</p></div><span id="class-version" class="badge neutral"><i></i>Waiting</span></header>
+      <dl class="class-merge-metrics">
+        <div><dt>Commits</dt><dd id="class-commits">0</dd></div>
+        <div><dt>Last merge</dt><dd id="class-merge-time">—</dd></div>
+        <div><dt>Updates dropped</dt><dd id="class-drops">0</dd></div>
+      </dl>
+      <div class="class-merge-body"><div class="class-merge-label" id="class-cohort-label">Latest commit</div><div id="class-cohort">Waiting for device updates</div></div>
+    </article>
+  </div>
+
+  <article class="card class-block" aria-labelledby="class-transfer-title">
+    <header class="panel-header">
+      <div><h2 id="class-transfer-title">Knowledge transfer</h2><p id="class-transfer-description">Accuracy on labels each desk has zero training examples for. Each comparison uses the same 72 held-out reports per desk.</p></div>
+      <a class="button small ghost" id="class-export" href="/api/classification/export" hidden>Download results</a>
+    </header>
+    <div class="class-transfer-tools">
+      <label for="class-split">Evaluate on</label>
+      <select id="class-split"><option value="unseen">Unseen labels</option><option value="seen">Locally observed labels</option><option value="overall">All labels</option></select>
+    </div>
+    <div class="table-scroll">
+      <table class="class-transfer">
+        <thead><tr><th scope="col">Desk and unseen labels</th><th scope="col">Pretrained</th><th scope="col">Local-only</th><th scope="col">Shared</th><th scope="col">Shared vs. pretrained</th></tr></thead>
+        <tbody id="class-transfer-rows"></tbody>
+      </table>
+    </div>
+    <footer class="panel-footer">Local-only controls use the same local data, LoRA rank, and number of training steps.</footer>
+  </article>
+
+  <article class="card class-block" aria-labelledby="class-history-title">
+    <header class="panel-header"><div><h2 id="class-history-title">Evaluation by adapter version</h2><p>Overall accuracy and cross-entropy on 432 synthetic held-out reports</p></div></header>
+    <div class="table-scroll">
+      <table class="class-history"><thead><tr><th scope="col">Version</th><th scope="col">Accuracy</th><th scope="col">Cross-entropy</th><th scope="col">Reports</th></tr></thead>
+      <tbody id="class-history-rows"><tr><td colspan="4">Waiting for pretrained evaluation</td></tr></tbody></table>
+    </div>
+  </article>
+
+  <article class="card class-block" aria-labelledby="class-predict-title">
+    <header class="panel-header"><div><h2 id="class-predict-title">Classify an incident</h2><p>Compare both models’ label scores on the same report</p></div></header>
+    <form id="class-predict" class="class-predict">
+      <label for="class-text">Incident report</label>
+      <textarea id="class-text" rows="3" required maxlength="1000" placeholder="Paste an incident report or choose an example"></textarea>
+      <div class="class-examples" id="class-examples" aria-label="Example reports"></div>
+      <button id="class-predict-button" class="button secondary" type="submit" disabled>Compare predictions</button>
+      <small id="class-predict-note">Start a demo to prepare the pretrained classifier.</small>
+    </form>
+    <div id="class-predictions" class="class-predictions" aria-live="polite" hidden></div>
+  </article>
+
+  <details class="card class-block class-logs">
+    <summary>Classification run log</summary>
+    <pre id="class-log" tabindex="0">No run started.</pre>
+  </details>
+</section>

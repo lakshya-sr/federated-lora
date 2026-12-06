@@ -214,6 +214,11 @@ dialog .inset { padding-top: 13px; }
   .workspace, .topbar { padding-left: 13px; padding-right: 13px; }
   .export { font-size: .82rem; }
 }
+@media (max-width: 500px) {
+  .rail nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rail nav a { white-space: normal; padding: 3px 5px; font-size: .76rem; }
+  .rail nav .nav-icon { flex: 0 0 15px; }
+}
 
 .icon-chat { display: inline-block; position: relative; border: 1px solid currentColor; border-radius: 4px; }
 .icon-chat::after { content: ""; position: absolute; left: 3px; bottom: -3px; width: 4px; height: 4px; border-left: 1px solid currentColor; border-bottom: 1px solid currentColor; background: inherit; transform: skewY(-36deg); }
