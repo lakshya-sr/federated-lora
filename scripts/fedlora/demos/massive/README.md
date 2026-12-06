@@ -48,3 +48,24 @@ from fedlora.demos.massive.runtime import compare_predictions
 
 print(compare_predictions(Path("outputs/massive/YOUR_RUN"), "Will it rain tonight?"))
 ```
+
+## Offline rehearsal
+
+Install the [pinned CPU environment](../../../../README.md#reproduce-the-cpu-demo-environment)
+and complete one online run to populate `outputs/massive-cache`. Keep that
+cache and the saved run directory on the demo machine. With the cache in
+place, run the same three-device comparison for three seeds:
+
+```sh
+export HF_HUB_OFFLINE=1
+for seed in 17 23 41; do
+  python -m fedlora.demos.massive --seed "$seed" --output "outputs/rehearsal/massive-$seed" || break
+done
+```
+
+Check that all three runs score the 2,974 official test examples, save an
+adapter, and report matched local-only controls. Compare accuracy and loss
+across seeds. For the dashboard rehearsal, start a run, confirm that clients
+upload and the server commits, and check the export and prediction panes.
+Use the Python example above in a new process to verify that the saved head
+and adapter load independently of the training server.

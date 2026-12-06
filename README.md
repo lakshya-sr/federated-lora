@@ -486,6 +486,30 @@ all five federated methods to their matched FP32 references.
 - [Incident classification demo](scripts/fedlora/demos/classification/README.md)
 - [MASSIVE intent classification with BERT-Tiny](scripts/fedlora/demos/massive/README.md)
 
+### Reproduce the CPU demo environment
+
+From the repository root on Linux x86-64 with CPython 3.13:
+
+```sh
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r scripts/requirements-cpu-linux-py313.txt
+python -m pip install --no-build-isolation --no-deps -e ./scripts
+python -m pip check
+python -m unittest discover -s tests -v
+python -m fedlora.demos --clients 3 --ticks 2 --dropout-rate 0
+```
+
+The pinned CPU environment covers both classification demos and the Flower
+and TCP runners. The low-precision and report extras have separate dependencies.
+The GitHub Actions workflow runs the regression suite and the TCP fixture
+without downloading model weights or datasets.
+
+For a release rehearsal, run MASSIVE once online to cache its model and data.
+Then use the cached files to check three seeds, confirm the dashboard can stop
+and start a run, and load the saved adapter in a fresh Python process.
+See the [MASSIVE rehearsal commands](scripts/fedlora/demos/massive/README.md#offline-rehearsal).
+
 ## Run the paired dropout pilot
 
 Prepare `outputs/dolly-seed17`, `outputs/dolly-seed23`, and

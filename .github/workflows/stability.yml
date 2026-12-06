@@ -1,0 +1,47 @@
+name: CPU stability checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HF_HUB_OFFLINE: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: scripts/requirements-cpu-linux-py313.txt
+      - name: Install the CPU demo environment
+        run: |
+          python -m pip install -r scripts/requirements-cpu-linux-py313.txt
+          python -m pip install --no-build-isolation --no-deps -e ./scripts
+          python -m pip check
+      - name: Run the regression suite
+        run: python -m unittest discover -s tests -v
+      - name: Run the three-client TCP fixture
+        run: |
+          python -m fedlora.demos --clients 3 --ticks 2 --dropout-rate 0 --output "${RUNNER_TEMP}/fedlora-tcp"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path(os.environ["RUNNER_TEMP"]) / "fedlora-tcp" / "events.jsonl"
+          events = [json.loads(line) for line in path.read_text().splitlines()]
+          assert len({event["device"] for event in events if event["event"] == "client-upload"}) == 3
+          assert events[-1]["event"] == "final" and events[-1]["version"] > 0
+          PY
