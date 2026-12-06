@@ -5,11 +5,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from .console import validate_settings
 from .data import DEVICES, holdout, source_data, training_data
-from .model import PARAMETERS
-from .runtime import ADAPTER, compare_predictions
+from .model import PARAMETERS, Classifier
+from .runtime import ADAPTER, BASE, compare_predictions, work
 
 
 class ClassificationDemoTests(unittest.TestCase):
@@ -54,3 +55,26 @@ class ClassificationDemoTests(unittest.TestCase):
         for request in ([], {"rounds": 0}, {"seed": -1}, {"method": "invalid"}, {"dropout": True}):
             with self.subTest(request=request), self.assertRaises(ValueError):
                 validate_settings(request)
+
+    def test_local_control_matches_federated_device_budget(self):
+        device = DEVICES[-1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shard = root / "devices" / device.id
+            shard.mkdir(parents=True)
+            rows = training_data(device, 17)
+            (shard / "train.json").write_text(json.dumps(rows), encoding="utf-8")
+            Classifier.pretrain().save(root / BASE)
+
+            for method in ("compact", "fedit"):
+                with self.subTest(method=method), patch(
+                    "fedlora.demos.classification.runtime.fit",
+                ) as fit, patch.object(Classifier, "train", autospec=True, side_effect=Classifier.train) as train:
+                    work(root, 5100, device, 17, 2, method, 0)
+                    worker = fit.call_args.args[0]
+                    self.assertEqual(train.call_count, 2)
+                    for call in train.call_args_list:
+                        profile = call.args[1].profile
+                        self.assertEqual(profile.steps, worker.steps)
+                        self.assertEqual(profile.examples, fit.call_args.kwargs["examples"])
+                        self.assertEqual(profile.rank, worker.rank)

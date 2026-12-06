@@ -95,7 +95,10 @@ def work(directory: Path, port: int, device: Device, seed: int, rounds: int, met
     worker_seed = seed + 1 + DEVICES.index(device)
     train = partial(model.train, data=batch(rows), seed=worker_seed)
     initial = partial(model.initial_adapter, seed=seed)
-    rank = 8 if method in FIXED_RANK_METHODS else device.rank
+    profile = Profile(
+        client_id=DEVICES.index(device), rank=8 if method in FIXED_RANK_METHODS else device.rank,
+        steps=device.steps, examples=len(rows), delay_ticks=0,
+    )
 
     def load_backend(options: dict) -> Backend:
         if options != {"model": MODEL, "seed": seed}:
@@ -103,15 +106,14 @@ def work(directory: Path, port: int, device: Device, seed: int, rounds: int, met
         return Backend(initial, train, lambda _: {})
 
     fit(
-        Worker(("127.0.0.1", port), device.id, session_id(None), rank, device.steps,
+        Worker(("127.0.0.1", port), device.id, session_id(None), profile.rank, profile.steps,
                seed=worker_seed, reply_delay=device.delay, dropout_rate=dropout),
-        load_backend, examples=len(rows), has_local_data=True,
+        load_backend, examples=profile.examples, has_local_data=True,
     )
 
     # An isolated control uses the same shard, rank, steps, and number of local
     # jobs. Its adapter stays on the device, and only holdout scores are written.
-    profile = Profile(DEVICES.index(device), rank, len(rows), device.steps, 0)
-    adapter = initial(rank)
+    adapter = initial(profile.rank)
     for step in range(rounds):
         adapter = train(Job(profile, step, 0, adapter, method)).adapter
     x, labels, seen = evaluation_data(device)
