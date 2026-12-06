@@ -1,8 +1,20 @@
 # Federated LoRA
 
-`flower/` pins the upstream Flower 1.43.0 source as a Git submodule.
-`scripts/` contains the experiment code, including the Flower App and a sequential runner.
-`tests/` contains checks for the shared simulation and the optional integrations.
+`flower/` pins upstream Flower 1.43.0. The project package lives in `scripts/fedlora/`.
+
+| Directory | Purpose |
+| --- | --- |
+| `distributed/` | TCP server and client, Flower app entry points, and shared local job setup |
+| `aggregation/` | A registry and one module per aggregation method |
+| `demos/` | Launchers using the standalone server and client processes |
+| `inference/` | Checkpoint loading, generation, and the standalone Chat interface |
+| `dashboard_ui/` | The Flower training console |
+| `tests/` | Aggregation, transport, and integration checks |
+
+Custom tasks supply a `Backend` to `distributed.server.serve()` and
+`distributed.client.fit()`. The server takes an adapter initializer and
+evaluator from the backend. The client gets the server’s task options and
+uses its own backend to train each dispatched adapter.
 
 ## Run the five-client smoke test
 
@@ -75,6 +87,19 @@ Use `--port` to change the dashboard port or `--output` to change this directory
 
 ### Chat with a model
 
+Start the standalone inference interface and open
+[Model inference](http://127.0.0.1:8768/).
+
+```sh
+python -m fedlora.inference
+python -m fedlora.inference --checkpoint outputs/lan/global-adapter.npz
+```
+
+The inference process serves the pretrained model, discovers checkpoints
+under `outputs/dashboard/`, and accepts an explicit checkpoint path.
+The training dashboard also has a **Chat** tab using the same inference
+code and controls.
+
 Open **Chat** in the dashboard. The default **TinyStories · pretrained**
 choice generates a story continuation after the full model loads. With
 the optional training dependencies installed, inference runs locally on CPU
@@ -138,8 +163,8 @@ dashboard launches the five-client Flower simulation.
 Start a server, then start the seeded client launcher in another terminal.
 
 ```sh
-python -m fedlora.socket_server --port 5100
-python -m fedlora.random_clients --port 5100 --count 3 --seed 17
+python -m fedlora.distributed.server --port 5100
+python -m fedlora.demos.random_clients --port 5100 --count 3 --seed 17
 ```
 
 The launcher creates independent client processes with different ranks,
@@ -156,10 +181,10 @@ for each client.
 
 ```sh
 # Server host
-python -m fedlora.socket_server --listen 0.0.0.0 --port 5100 --min-clients 3 --events outputs/lan/events.jsonl
+python -m fedlora.distributed.server --listen 0.0.0.0 --port 5100 --min-clients 3 --events outputs/lan/events.jsonl
 
 # First client host, with the server's IP substituted
-python -m fedlora.socket_client --host 192.168.1.20 --port 5100 --id laptop-a --rank 4 --steps 2
+python -m fedlora.distributed.client --host 192.168.1.20 --port 5100 --id laptop-a --rank 4 --steps 2
 ```
 
 Start two more clients with their own IDs. The LAN transport is plain TCP.
@@ -175,7 +200,7 @@ For the public benchmark, export client training shards and a separate
 server holdout from a prepared Dolly split.
 
 ```sh
-python -m fedlora.socket_data --dataset-dir outputs/dolly-seed17 --clients 3 --output outputs/lan-shards
+python -m fedlora.distributed.data --dataset-dir outputs/dolly-seed17 --clients 3 --output outputs/lan-shards
 ```
 
 Put only `validation.jsonl` on the server and give each client its own
@@ -184,15 +209,15 @@ in each process's working directory. Install the training extra and cache
 the TinyStories weights and tokenizer on each host.
 
 ```sh
-python -m fedlora.socket_server --listen 0.0.0.0 --port 5100 --min-clients 3 \
+python -m fedlora.distributed.server --listen 0.0.0.0 --port 5100 --min-clients 3 \
   --model tinystories --validation-file validation.jsonl --example-cap 3000 \
   --checkpoint outputs/lan/global-adapter.npz --events outputs/lan/events.jsonl
-python -m fedlora.socket_client --host 192.168.1.20 --port 5100 --id laptop-a \
+python -m fedlora.distributed.client --host 192.168.1.20 --port 5100 --id laptop-a \
   --train-file client-001.jsonl --rank 4 --steps 2
 ```
 
 For a single-host test with text shards, run
-`python -m fedlora.random_clients --count 3 --shards outputs/lan-shards`
+`python -m fedlora.demos.random_clients --count 3 --shards outputs/lan-shards`
 against a server using `--model tinystories`. Each worker reads only its
 assigned training file. Socket messages carry LoRA matrices, device and job
 metadata, and progress. Checkpoints and validation metrics are written by the
@@ -455,16 +480,20 @@ The baseline suite also runs FedIT, FFA-LoRA, FLoRA, and FlexLoRA under
 mixed precision and the 30% capability-correlated trace. The report compares
 all five federated methods to their matched FP32 references.
 
-## Run the five-node demo
+## Run the TCP demo
 
 ```sh
-bash scripts/demo.sh
-bash scripts/demo.sh outputs/dolly-seed17
+bash scripts/demo.sh --clients 3 --ticks 4
+bash scripts/demo.sh outputs/dolly-seed17 --clients 3 --ticks 4
 ```
 
-The first command uses the synthetic fixture. The second fine-tunes the full
-pretrained TinyStories model on the prepared split with the same burst schedule. The Flower log
-shows dropped uploads, stale accepted replies, and leave-one-out influence.
+Both commands start the standalone TCP server and separate randomized client
+processes. The first exercises the NumPy fixture. The second trains full
+TinyStories on separate Dolly shards and writes a checkpoint to the run
+directory printed at completion. Add `--method fedit` to switch aggregation
+rules or `--dropout-rate 0` to deliver all uploads. The server records training,
+dropout, and aggregation events in `events.jsonl`. Open a saved checkpoint with
+`python -m fedlora.inference --checkpoint PATH`.
 
 ## Run the paired dropout pilot
 

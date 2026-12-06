@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from fedlora import fixture
-from fedlora.chat import available_models, parse_chat, repeated_trigram_tokens
+from fedlora.inference.engine import available_models, parse_chat, repeated_trigram_tokens
 from fedlora.checkpoint import CHECKPOINT_NAME, ModelConfig, read_checkpoint, save_checkpoint
 from fedlora.simulation import RunConfig, TrainingResult, simulate
 
@@ -84,3 +84,13 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(repeated_trigram_tokens([1, 2]), set())
         self.assertEqual(repeated_trigram_tokens([1, 2, 3, 1, 2, 4, 1, 2]), {3, 4})
         self.assertEqual(repeated_trigram_tokens([1, 2, 3, 4]), set())
+
+    def test_inference_discovers_an_explicit_checkpoint_outside_the_run_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "exported-model.npz"
+            save_checkpoint(path, ModelConfig("tinystories", 17, 64, version=1), fixture.initial_adapter(17, 4))
+            base, trained = list(available_models(root / "runs", (path, path)))
+            self.assertEqual(base.id, "base:tinystories")
+            self.assertEqual(trained.checkpoint, path.resolve())
+            self.assertTrue(trained.id.startswith("checkpoint:"))

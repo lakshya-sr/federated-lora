@@ -1,0 +1,66 @@
+        <section id="chat" class="view" aria-labelledby="chat-title" hidden>
+          <div class="page-header">
+            <div><h1 id="chat-title">Model chat</h1><p>Talk to TinyStories or try a global adapter from a completed run.</p></div>
+            <div class="actions"><button id="new-chat" class="button secondary" type="button">New chat</button></div>
+          </div>
+
+          <div class="chat-grid">
+            <article class="card chat-card">
+              <header class="panel-header">
+                <div><h2 id="chat-model-title">Conversation</h2><p id="chat-model-caption">Choose a model to start</p></div>
+                <span id="chat-state" class="badge neutral" role="status"><i></i>Loading</span>
+              </header>
+              <div id="chat-messages" class="chat-messages" aria-label="Conversation">
+                <div id="chat-empty" class="chat-empty">
+                  <div class="chat-emblem" aria-hidden="true"><span class="icon-chat"></span></div>
+                  <h3>Start a conversation</h3>
+                  <p id="chat-hint">Choose a model and send a prompt.</p>
+                  <div id="chat-examples" class="chat-examples"></div>
+                </div>
+                <div id="chat-turns"></div>
+              </div>
+              <form id="chat-form" class="chat-compose">
+                <p id="chat-error" class="chat-error" role="alert" hidden></p>
+                <label class="visually-hidden" for="chat-prompt">Message</label>
+                <textarea id="chat-prompt" rows="2" placeholder="Write a message…" maxlength="3000" required></textarea>
+                <div class="chat-compose-actions">
+                  <span class="chat-keyboard">Enter to send · Shift + Enter for a new line</span>
+                  <button class="button primary" id="send-chat" type="submit" disabled>Send message</button>
+                  <button class="button secondary" id="stop-chat" type="button" hidden><span class="stop-icon" aria-hidden="true"></span>Stop response</button>
+                </div>
+              </form>
+            </article>
+
+            <aside class="card chat-config">
+              <header class="panel-header">
+                <div><h2>Inference settings</h2><p>Model and generation controls</p></div>
+              </header>
+              <div class="fields">
+                <label class="wide">Model<select id="chat-model" disabled><option>Looking for models…</option></select></label>
+                <div class="wide catalog-notice" id="chat-catalog-notice" hidden>
+                  <p id="chat-catalog-message" role="status"></p>
+                  <button id="retry-models" class="button ghost small" type="button" hidden>Retry models</button>
+                </div>
+                <div class="wide chat-model-card">
+                  <span id="chat-source" class="badge neutral"><i></i>Local CPU</span>
+                  <p id="chat-model-info">Model details appear here.</p>
+                </div>
+                <label class="wide" id="chat-mode-field" hidden>Prompt format
+                  <select id="chat-mode">
+                    <option value="story">Story continuation</option>
+                    <option value="dolly">Dolly instruction</option>
+                  </select>
+                </label>
+                <label class="wide" id="chat-strength-field" hidden>
+                  <span class="chat-strength-label"><span>Adapter strength</span><output id="chat-strength-value" for="chat-strength">25%</output></span>
+                  <input id="chat-strength" type="range" min="0" max="100" step="5" value="25">
+                  <small>Scale the saved adapter’s update during generation.</small>
+                </label>
+                <label>Reply limit<input id="chat-tokens" type="number" min="1" max="128" step="1" value="48" required form="chat-form"><small>New tokens</small></label>
+                <label>Temperature<input id="chat-temperature" type="number" min="0" max="1.5" step="0.1" value="0.8" required form="chat-form"><small>0 for greedy decoding</small></label>
+                <p class="wide field-note">TinyStories is a small test model. Short prompts work best.</p>
+              </div>
+              <footer class="panel-footer"><span id="chat-context">Local CPU inference</span><a href="#logs/chat">Inference log</a></footer>
+            </aside>
+          </div>
+        </section>

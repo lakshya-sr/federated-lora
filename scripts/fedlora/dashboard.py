@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import logging
 import os
 import re
 import shutil
@@ -10,13 +9,10 @@ import signal
 import socket
 import subprocess
 import sys
-from collections import deque
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from logging.handlers import RotatingFileHandler
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, Thread
 from time import monotonic, time
@@ -26,7 +22,7 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS
-from .chat import available_models, generate, logger as chat_logger, missing_training_packages, parse_chat
+from .inference.http import CHAT_LOG, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
 from .checkpoint import CHECKPOINT_NAME
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, configure_devices, device_profiles
 
@@ -59,7 +55,6 @@ DEVICE_KEYS = ("device-ranks", "device-steps", "device-delays")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 RUN_ID = re.compile(r"Successfully started run (\d+)")
 STATIC = Path(__file__).with_name("dashboard_ui")
-CHAT_LOG = "chat.log"
 
 
 def prepared_dolly_splits(root: Path) -> list[str]:
@@ -355,36 +350,12 @@ class RunManager:
 
 
 def handler_for(manager: RunManager):
-    generation = Lock()
-    chat_log = manager.output / CHAT_LOG
-    assets = {
-        route: ((STATIC / file).read_bytes(), f"{kind}; charset=utf-8")
-        for route, file, kind in (
-            ("/", "index.html", "text/html"), ("/app.js", "app.js", "text/javascript"),
-            ("/styles.css", "styles.css", "text/css"), ("/chat.js", "chat.js", "text/javascript"),
-        )
-    }
+    assets = chat_assets(STATIC / "index.html", STATIC / "styles.css")
+    assets["/app.js"] = ((STATIC / "app.js").read_bytes(), "text/javascript; charset=utf-8")
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):
-            pass
-
-        def send_data(self, data: bytes, kind: str, status: int = 200, filename: str = "") -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            if filename:
-                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-            self.end_headers()
-            try:
-                self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-
-        def send_json(self, data: dict, status: int = 200) -> None:
-            self.send_data(json.dumps(data, allow_nan=False).encode(), "application/json", status)
+    class Handler(InferenceHandler):
+        model_output = log_dir = manager.output
+        generation = Lock()
 
         def do_GET(self):
             url = urlsplit(self.path)
@@ -392,19 +363,8 @@ def handler_for(manager: RunManager):
                 splits = prepared_dolly_splits(manager.app.parent)
                 defaults = DEFAULTS | {"dataset-dir": splits[0] if splits else ""}
                 self.send_json({"defaults": defaults, "datasets": splits})
-            elif url.path == "/api/chat/models":
-                missing = missing_training_packages()
-                models = [model.describe() for model in available_models(manager.output)]
-                chat_logger.info(
-                    "catalog loaded models=%d checkpoints=%d missing=%s",
-                    len(models), sum(bool(model["run_id"]) for model in models), ",".join(missing) or "none",
-                )
-                self.send_json({"ready": not missing, "missing": missing, "models": models})
-            elif url.path == "/api/chat/logs":
-                self.send_json({"lines": list(deque(self.chat_log_lines(chat_log), maxlen=350))})
-            elif url.path == "/api/export/chat":
-                text = "".join(self.chat_log_lines(chat_log))
-                self.send_data(text.encode(), "text/plain; charset=utf-8", filename=CHAT_LOG)
+            elif self.inference_get(url.path):
+                return
             elif url.path == "/api/run":
                 query = parse_qs(url.query)
                 try:
@@ -435,85 +395,9 @@ def handler_for(manager: RunManager):
                 else:
                     self.send_data(*asset)
 
-        @staticmethod
-        def chat_log_lines(path):
-            try:
-                with path.open(encoding="utf-8", errors="replace") as stream:
-                    yield from stream
-            except FileNotFoundError:
-                return
-
-        def stream_chat(self, payload):
-            request_id = uuid4().hex[:8]
-            try:
-                chat = parse_chat(payload)
-                source = next((model for model in available_models(manager.output) if model.id == chat.model), None)
-                if source is None:
-                    raise ValueError("This chat model is no longer available. Choose another model.")
-                if chat.prompt_mode == "dolly" and not source.config.dolly:
-                    raise ValueError("Dolly instruction mode requires a Dolly-trained checkpoint.")
-                missing = missing_training_packages()
-                if missing:
-                    raise ValueError(f"Missing chat packages: {', '.join(missing)}. Install the project's training extra.")
-            except ValueError as error:
-                chat_logger.warning("request=%s rejected reason=%s", request_id, error)
-                raise
-            # A cancelled stream can still be unwinding in its request thread.
-            if not generation.acquire(timeout=3):
-                chat_logger.warning("request=%s model=%s busy", request_id, source.id)
-                raise RuntimeError("Another response is generating. Try again when it finishes.")
-            start = monotonic()
-            chat_logger.info(
-                "request=%s model=%s generation requested turns=%d max_tokens=%d temperature=%g",
-                request_id, source.id, (len(chat.messages) + 1) // 2, chat.max_tokens, chat.temperature,
-            )
-
-            def write(event):
-                self.wfile.write(json.dumps(event, ensure_ascii=True).encode() + b"\n")
-                self.wfile.flush()
-
-            try:
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "application/x-ndjson")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                with closing(generate(
-                    source, chat.messages, chat.max_tokens, chat.temperature,
-                    prompt_mode=chat.prompt_mode, adapter_strength=chat.adapter_strength,
-                )) as events:
-                    for event in events:
-                        if event["type"] == "start":
-                            chat_logger.info(
-                                "request=%s generation started prompt_tokens=%d limit=%d mode=%s adapter_strength=%g",
-                                request_id, event["prompt_tokens"], event["max_tokens"],
-                                event["prompt_mode"], event["adapter_strength"],
-                            )
-                        write(event)
-                        if event["type"] == "done":
-                            chat_logger.info(
-                                "request=%s generation finished tokens=%d seconds=%.3f elapsed=%.3f",
-                                request_id, event["tokens"], event["seconds"], monotonic() - start,
-                            )
-            except (BrokenPipeError, ConnectionResetError):
-                chat_logger.info("request=%s client disconnected seconds=%.3f", request_id, monotonic() - start)
-            except Exception as error:
-                chat_logger.exception("request=%s model=%s inference failed", request_id, source.id)
-                try:
-                    write({"type": "error", "message": f"{error} (request {request_id})"})
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-            finally:
-                generation.release()
-
         def do_POST(self):
             try:
-                if self.headers.get_content_type() != "application/json":
-                    raise ValueError("Send an application/json request.")
-                length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 16_384:
-                    raise ValueError("Invalid request length.")
-                payload = json.loads(self.rfile.read(length))
+                payload = self.read_json()
                 if self.path == "/api/chat":
                     self.stream_chat(payload)
                     return
@@ -542,17 +426,6 @@ def find_command(name: str) -> str:
     if path is None:
         raise RuntimeError(f"{name} was not found. Install this project's Flower dependencies first.")
     return path
-
-
-def configure_chat_logging(output: Path) -> None:
-    output.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(output / CHAT_LOG, maxBytes=512_000, backupCount=2, encoding="utf-8")
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
-    chat_logger.setLevel(logging.INFO)
-    chat_logger.propagate = False
-    for target in (handler, logging.StreamHandler()):
-        target.setFormatter(formatter)
-        chat_logger.addHandler(target)
 
 
 def main() -> None:

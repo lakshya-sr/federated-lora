@@ -1,12 +1,7 @@
 "use strict";
 
-const $ = (id) => document.getElementById(id);
 const form = $("settings-form");
 const field = (name) => form.elements.namedItem(name);
-const methods = {
-  compact: "Compact SVD", dense: "Dense SVD", fedit: "FedIT", "fedit-padded": "Padded FedIT",
-  "ffa-lora": "FFA-LoRA", flora: "FLoRA", flexlora: "FlexLoRA",
-};
 const deviceKeys = ["device-ranks", "device-steps", "device-delays"];
 const deviceCount = 5;
 const clientNumber = (id) => String(Number(id) + 1).padStart(2, "0");
@@ -16,8 +11,6 @@ const running = () => ["starting", "running", "stopping"].includes(run?.status);
 const fixed = (method) => ["fedit", "ffa-lora"].includes(method);
 const buffered = (method) => ["compact", "dense"].includes(method);
 const titleCase = (word) => word[0].toUpperCase() + word.slice(1);
-const shortNumber = (n, digits = 3) => Number.isFinite(n)
-  ? n.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—";
 const compactNumber = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
 const precision = (settings, index) => settings["precision-profile"] === "mixed"
   ? (index < 3 ? "fp16" : "nf4") : settings["precision-profile"];
@@ -57,17 +50,7 @@ function freshData(settings) {
   };
 }
 
-function make(tag, className, text) {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 
-function setBadge(el, title, tone) {
-  el.className = `badge ${tone}`;
-  el.replaceChildren(make("i"), document.createTextNode(title));
-}
 
 function byteLabel(bytes) {
   if (bytes === null || bytes === undefined) return "—";
@@ -76,12 +59,6 @@ function byteLabel(bytes) {
   return `${bytes} B`;
 }
 
-function duration(seconds) {
-  if (!Number.isFinite(seconds)) return "—";
-  if (seconds < 1) return `${shortNumber(seconds * 1000, 1)} ms`;
-  if (seconds < 60) return `${shortNumber(seconds, 1)} s`;
-  return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
-}
 
 function metricFor(settings) {
   if (settings.model === "fixture") return ["fixture_mse", "Validation MSE", "Held-out error by adapter version"];
@@ -613,30 +590,12 @@ async function refreshInferenceLog(force = false) {
   }
 }
 
-function showChatCatalogNotice(message, placeholder, retry) {
-  $("chat-catalog-notice").hidden = !message;
-  $("chat-catalog-message").textContent = message;
-  $("retry-models").hidden = !retry;
-  if (placeholder) {
-    $("chat-model").replaceChildren(new Option(placeholder, ""));
-    $("chat-model").disabled = true;
-  }
-}
 
 function alertUser(message) {
   $("alert-text").textContent = message;
   $("alert").hidden = !message;
 }
 
-async function request(path, options) {
-  const response = await fetch(path, { signal: AbortSignal.timeout(8000), ...options });
-  const json = response.headers.get("Content-Type")?.includes("application/json");
-  if (!response.ok || !json) {
-    const result = json ? await response.json() : {};
-    throw Object.assign(new Error(result.error || `Dashboard request failed (HTTP ${response.status}).`), { status: response.status });
-  }
-  return response.json();
-}
 
 async function poll() {
   try {
