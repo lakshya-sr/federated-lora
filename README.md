@@ -129,6 +129,75 @@ policy weights, and adapter payload bytes. A result with
 The corresponding commit records its staleness factor. Initial and final
 events include evaluation metrics.
 
+## Run independent clients over TCP
+
+Install the project in the Python environment on the server and each client.
+The socket server and clients use TCP on loopback and on a LAN. The existing
+dashboard launches the five-client Flower simulation.
+
+Start a server, then start the seeded client launcher in another terminal.
+
+```sh
+python -m fedlora.socket_server --port 5100
+python -m fedlora.random_clients --port 5100 --count 3 --seed 17
+```
+
+The launcher creates independent client processes with different ranks,
+local steps, example counts, and reply delays. Omit `--count` for a seeded
+choice of three to five clients, or set it to a specific number. Set
+`--dropout-rate 0.3` to omit some uploads. The server waits for at least
+`--min-clients`, collects more registrations during `--join-window`, and
+uses that roster for the run. `--ticks` controls the per-client attempt budget
+for compact/dense SVD or the round count for the round-based methods.
+
+To run on separate machines, bind the server to its LAN interface or
+`0.0.0.0` and pass the server's LAN IP on each client. Use a unique device ID
+for each client.
+
+```sh
+# Server host
+python -m fedlora.socket_server --listen 0.0.0.0 --port 5100 --min-clients 3 --events outputs/lan/events.jsonl
+
+# First client host, with the server's IP substituted
+python -m fedlora.socket_client --host 192.168.1.20 --port 5100 --id laptop-a --rank 4 --steps 2
+```
+
+Start two more clients with their own IDs. The LAN transport is plain TCP.
+Use it on a trusted network. Optionally set the same `FEDLORA_SOCKET_TOKEN`
+environment variable on the server and all clients. Use `--reply-timeout`
+to set how long the server waits for an update. A client retries interrupted
+TCP requests. Set `--session-file` on persistent devices to retain the
+same session across a process restart during a run.
+
+### Train TinyStories with separate shards
+
+For the public benchmark, export client training shards and a separate
+server holdout from a prepared Dolly split.
+
+```sh
+python -m fedlora.socket_data --dataset-dir outputs/dolly-seed17 --clients 3 --output outputs/lan-shards
+```
+
+Put only `validation.jsonl` on the server and give each client its own
+`client-*.jsonl` on its local filesystem. The example below uses those names
+in each process's working directory. Install the training extra and cache
+the TinyStories weights and tokenizer on each host.
+
+```sh
+python -m fedlora.socket_server --listen 0.0.0.0 --port 5100 --min-clients 3 \
+  --model tinystories --validation-file validation.jsonl --example-cap 3000 \
+  --checkpoint outputs/lan/global-adapter.npz --events outputs/lan/events.jsonl
+python -m fedlora.socket_client --host 192.168.1.20 --port 5100 --id laptop-a \
+  --train-file client-001.jsonl --rank 4 --steps 2
+```
+
+For a single-host test with text shards, run
+`python -m fedlora.random_clients --count 3 --shards outputs/lan-shards`
+against a server using `--model tinystories`. Each worker reads only its
+assigned training file. Socket messages carry LoRA matrices, device and job
+metadata, and progress. Checkpoints and validation metrics are written by the
+server.
+
 ## Exercise the language-model trainer
 
 ```sh
