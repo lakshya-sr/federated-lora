@@ -8,13 +8,15 @@ from functools import cached_property
 from math import exp
 
 import torch
-from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
+from peft import LoraConfig, get_peft_model
 from tokenizers import Tokenizer
 from transformers import AutoTokenizer, GPTNeoConfig, GPTNeoForCausalLM, PreTrainedTokenizerFast
 
-from .adapters import Adapter, Factors
+from .adapters import Adapter
 from .dolly import DollyData
 from .dolly_batches import DollyBatches
+from .peft_weights import load_adapter as _load_adapter
+from .peft_weights import read_adapter as _read_adapter
 from .simulation import Job, TrainingResult
 
 
@@ -50,33 +52,6 @@ def _check_parameter_limit(model: torch.nn.Module, stored_factors: int = 0) -> N
     count = sum(parameter.numel() for parameter in model.parameters()) + stored_factors
     if count >= PARAMETER_LIMIT:
         raise ValueError(f"model has {count:,} parameters; limit is <{PARAMETER_LIMIT:,}")
-
-
-def _read_adapter(model: torch.nn.Module) -> Adapter:
-    state = get_peft_model_state_dict(model, save_embedding_layers=False)
-    suffix = ".lora_A.weight"
-    return {
-        key.removesuffix(suffix): Factors(
-            value.detach().cpu().float().numpy().copy(),
-            state[key.removesuffix(suffix) + ".lora_B.weight"].detach().cpu().float().numpy().copy(),
-        )
-        for key, value in state.items()
-        if key.endswith(suffix)
-    }
-
-
-def _load_adapter(model: torch.nn.Module, adapter: Adapter) -> None:
-    state = {
-        f"{name}.lora_{factor}.weight": torch.from_numpy(value)
-        for name, pair in adapter.items()
-        for factor, value in (("A", pair.a), ("B", pair.b))
-    }
-    expected = get_peft_model_state_dict(model, save_embedding_layers=False)
-    if state.keys() != expected.keys() or any(
-        tensor.shape != expected[key].shape for key, tensor in state.items()
-    ):
-        raise ValueError("dispatched adapter does not match the PEFT model")
-    set_peft_model_state_dict(model, state)
 
 
 def _merge_backbone_delta(model: torch.nn.Module, adapter: Adapter) -> None:
