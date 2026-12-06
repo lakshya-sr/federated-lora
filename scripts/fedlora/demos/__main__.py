@@ -16,14 +16,16 @@ from ..distributed.data import split_for_devices
 
 def listening_port(events: Path, server: subprocess.Popen, timeout: float = 30) -> int:
     deadline = monotonic() + timeout
+    offset = 0
     while monotonic() < deadline:
         if events.exists():
             with events.open(encoding="utf-8") as stream:
-                line = stream.readline()
-            if line.endswith("\n"):
-                event = json.loads(line)
-                if event.get("event") == "listening":
-                    return event["port"]
+                stream.seek(offset)
+                while (line := stream.readline()).endswith("\n"):
+                    offset = stream.tell()
+                    event = json.loads(line)
+                    if event.get("event") == "listening":
+                        return event["port"]
         if server.poll() is not None:
             raise RuntimeError(f"training server exited with status {server.returncode} before it opened a port")
         sleep(0.05)

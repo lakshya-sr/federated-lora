@@ -42,11 +42,11 @@ def save_checkpoint(path: Path, config: ModelConfig, adapter: Adapter) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def _metadata(payload) -> tuple[ModelConfig, list[str]]:
+def _metadata(payload, supported_models=TEXT_MODELS) -> tuple[ModelConfig, list[str]]:
     metadata = json.loads(payload["metadata"].item())
     config = ModelConfig(**metadata["config"])
     if (
-        metadata["schema"] != 1 or config.model not in TEXT_MODELS
+        metadata["schema"] != 1 or config.model not in supported_models
         or type(config.version) is not int or config.version < 1
         or type(config.context) is not int or not 16 <= config.context <= 2048
     ):
@@ -59,9 +59,9 @@ def read_checkpoint_config(path: Path) -> ModelConfig:
         return _metadata(payload)[0]
 
 
-def read_checkpoint(path: Path) -> tuple[ModelConfig, Adapter]:
+def read_checkpoint(path: Path, *, supported_models=TEXT_MODELS) -> tuple[ModelConfig, Adapter]:
     with np.load(path, allow_pickle=False) as payload:
-        config, layers = _metadata(payload)
+        config, layers = _metadata(payload, supported_models)
         return config, {
             name: Factors(payload[f"a{index}"], payload[f"b{index}"])
             for index, name in enumerate(layers)

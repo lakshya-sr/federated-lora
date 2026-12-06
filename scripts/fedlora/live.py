@@ -59,6 +59,7 @@ def run_buffered(
     save_final: SaveFinal | None = None,
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
+    evaluate_on_commit: bool = False,
 ) -> Iterator[dict]:
     if config.synchronous:
         raise ValueError("buffered transport requires a versioned SVD aggregation method")
@@ -122,6 +123,7 @@ def run_buffered(
                 "event": "commit", "version": buffer.version, "accepted_ages": accepted,
                 "update_policy": policy_log,
                 **(measurement.record(influence) if measurement is not None else {}),
+                **(evaluate(buffer.current) if evaluate_on_commit else {}),
             }
         if done:
             break

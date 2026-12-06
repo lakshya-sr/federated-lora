@@ -316,6 +316,7 @@ def serve(
     client_options: dict, load_backend: Callable[[], Backend], emit: EventSink,
     save_final: SaveFinal | None = None, measure: bool = False, token: str = "",
     requires_local_data: bool = False, supported_precisions: tuple[str, ...] = CLIENT_PRECISIONS,
+    evaluate_on_commit: bool = False,
 ) -> None:
     """Coordinate clients for any task that supplies a LoRA backend."""
     mailbox = Mailbox(
@@ -339,12 +340,13 @@ def serve(
             if config.synchronous:
                 rows = simulate(
                     config, initial, mailbox.train_round, evaluate, profiles=tuple(profiles.values()),
-                    emit=emit, measure=measure, save_final=save_final,
+                    emit=emit, measure=measure, save_final=save_final, checkpoint_each_tick=evaluate_on_commit,
                 )
             else:
                 rows = run_buffered(
                     config, settings, profiles, initial, evaluate, dispatch=mailbox.dispatch,
                     collect=mailbox.collect, measure=measure, emit=emit, save_final=save_final,
+                    evaluate_on_commit=evaluate_on_commit,
                 )
             for row in rows:
                 emit(row if "event" in row else {"event": "initial" if row["tick"] == -1 else "tick", **row})
