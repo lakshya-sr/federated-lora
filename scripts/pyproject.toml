@@ -56,3 +56,4 @@ buffer-wait-ticks = 1
 [tool.setuptools.package-data]
 fedlora = ["dashboard_ui/*.html", "dashboard_ui/*.css", "dashboard_ui/*.js"]
 "fedlora.inference" = ["ui/*.html", "ui/*.js"]
+"fedlora.demos.classification" = ["ui/*.html", "ui/*.css", "ui/*.js"]

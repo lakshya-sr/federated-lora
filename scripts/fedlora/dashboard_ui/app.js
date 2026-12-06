@@ -490,7 +490,8 @@ function drawChart() {
 }
 
 function renderControls() {
-  const disabled = busy || run?.status === "stopping" || !connected || !defaults || activeWorkload === "classification";
+  const disabled = busy || run?.status === "stopping" || !connected || !defaults
+    || (activeWorkload && activeWorkload !== "flower");
   for (const button of document.querySelectorAll(".run-button")) {
     button.disabled = disabled;
     const label = run?.status === "stopping" ? "Stopping…" : running() ? "Stop run" : "Start run";
@@ -513,23 +514,23 @@ function renderControls() {
     : run?.flower_id ? `Flower run ${run.flower_id}`
       : run ? `Local run ${run.id}` : "No run started";
   $("chat-trained").hidden = !run?.checkpoint;
-  $("footer-runtime").textContent = !$("classification").hidden ? "Local TCP clients"
-    : run ? `Local run ${run.id}` : "Local Flower simulation";
+  const footer = document.querySelector(".view:not([hidden])")?.dataset.footer;
+  $("footer-runtime").textContent = footer || (run ? `Local run ${run.id}` : "Local Flower simulation");
 }
 
 function route() {
   const [view, section] = location.hash.slice(1).split("/");
-  const page = ["overview", "settings", "chat", "logs", "classification"].includes(view) ? view : "overview";
+  const links = [...document.querySelectorAll("nav [data-view]")];
+  const current = links.find((link) => link.dataset.view === view) || links[0];
+  const page = current.dataset.view;
   for (const el of document.querySelectorAll(".view")) el.hidden = el.id !== page;
-  for (const link of document.querySelectorAll("nav [data-view]")) {
+  for (const link of links) {
     if (link.dataset.view === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  $("location").textContent = {
-    overview: "Overview", settings: "Run settings", chat: "Chat", logs: "Run logs", classification: "Classification demo",
-  }[page];
-  $("rail-runtime").textContent = page === "classification" ? "TCP runtime" : "Flower runtime";
-  $("rail-mode").textContent = page === "classification" ? "Local processes" : "Local simulation";
+  $("location").textContent = current.textContent.trim();
+  $("rail-runtime").textContent = $(page).dataset.runtime || "Flower runtime";
+  $("rail-mode").textContent = $(page).dataset.mode || "Local simulation";
   if (page === "overview") requestAnimationFrame(drawChart);
   if (page === "settings" && section === "devices") $("profile-settings").scrollIntoView({ block: "nearest" });
   else window.scrollTo(0, 0);

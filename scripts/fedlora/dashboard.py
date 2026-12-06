@@ -9,6 +9,7 @@ import signal
 import socket
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
@@ -22,11 +23,8 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS
-from .classification.data import DEVICES as CLASSIFICATION_DEVICES, examples as classification_examples
-from .classification.model import PARAMETERS as CLASSIFICATION_PARAMETERS
-from .classification.runtime import ADAPTER as CLASSIFICATION_ADAPTER, BASE as CLASSIFICATION_BASE
-from .classification.runtime import METHODS as CLASSIFICATION_METHODS, compare_predictions
-from .demos.classification import DEFAULTS as CLASSIFICATION_DEFAULTS
+from .demos.classification import console as classification_demo
+from .demos.processes import terminate
 from .inference.http import CHAT_LOG, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
 from .checkpoint import CHECKPOINT_NAME
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, configure_devices, device_profiles
@@ -155,23 +153,6 @@ class Run:
     stop: Event = field(default_factory=Event)
 
 
-def terminate(process: subprocess.Popen | None) -> None:
-    if process is None or process.poll() is not None:
-        return
-    if os.name == "posix":
-        os.killpg(process.pid, signal.SIGTERM)
-    else:
-        process.terminate()
-    try:
-        process.wait(timeout=4)
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL)
-        else:
-            process.kill()
-        process.wait()
-
-
 class RunManager:
     def __init__(self, app: Path, output: Path, flwr: str, superlink: str):
         self.app = app
@@ -183,20 +164,19 @@ class RunManager:
         self.runs: dict[str, Run] = {}
         self.thread: Thread | None = None
 
-    def start(self, request: dict, workload: str = "flower") -> None:
-        settings = (
-            classification_settings(request) if workload == "classification"
-            else validate_settings(request, self.app.parent)
-        )
+    def start(self, request: dict) -> None:
+        self.start_workload("flower", validate_settings(request, self.app.parent), self._execute)
+
+    def start_workload(
+        self, workload: str, settings: dict, execute: Callable[[Run], None], *, output: Path | None = None,
+    ) -> None:
         with self.lock:
             if self.run and self.run.status in ACTIVE:
                 raise RuntimeError("A run is already active.")
             run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:6]
-            root = self.output / "classification" if workload == "classification" else self.output
-            directory = root / run_id
+            directory = (output if output is not None else self.output) / run_id
             directory.mkdir(parents=True)
             self.run = self.runs[workload] = Run(run_id, directory, settings, workload)
-            execute = self._execute_classification if workload == "classification" else self._execute
             self.thread = Thread(target=execute, args=(self.run,), daemon=True)
             self.thread.start()
 
@@ -215,36 +195,37 @@ class RunManager:
         if self.thread:
             self.thread.join()
 
-    def snapshot(self, run_id: str = "", event_after: int = 0, log_after: int = 0, workload: str = "flower") -> dict:
+    def snapshot(
+        self, run_id: str = "", event_after: int = 0, log_after: int = 0, *,
+        workload: str = "flower", describe: Callable[[Run], dict] | None = None,
+    ) -> dict:
         with self.lock:
             run = self.runs.get(workload)
             active = self.run.workload if self.run and self.run.status in ACTIVE else None
             if run is None:
                 return {"run": None, "events": [], "logs": [], "active": active}
             reset = run_id != run.id
-            checkpoint = CLASSIFICATION_ADAPTER if workload == "classification" else CHECKPOINT_NAME
+            details = describe(run) if describe else {
+                "checkpoint": run.status == "completed" and (run.directory / CHECKPOINT_NAME).is_file(),
+                "base_ready": False,
+            }
             return {
                 "run": {
                     "id": run.id, "flower_id": run.flower_id, "status": run.status,
                     "started_at": run.started_at, "ended_at": run.ended_at, "error": run.error,
                     "settings": run.settings,
-                    "checkpoint": run.status == "completed" and (run.directory / checkpoint).is_file(),
-                    "base_ready": workload == "classification" and (run.directory / CLASSIFICATION_BASE).is_file()
-                    and any(event["event"] == "prepared" for event in run.events),
+                    **details,
                 },
                 "events": run.events[0 if reset else event_after:],
                 "logs": run.logs[0 if reset else log_after:],
                 "active": active,
             }
 
-    def classification_run(self) -> Run:
+    def last_run(self, workload: str) -> Run | None:
         with self.lock:
-            run = self.runs.get("classification")
-            if run is None or not any(event["event"] == "prepared" for event in run.events):
-                raise RuntimeError("Start the classification demo to prepare a classifier.")
-            return run
+            return self.runs.get(workload)
 
-    def _drain(self, run: Run, events, logs) -> None:
+    def drain(self, run: Run, events, logs, *, started_event: str | None = None) -> None:
         new_events = []
         new_logs = []
         for stream, entries, decode in (
@@ -260,8 +241,8 @@ class RunManager:
         with self.lock:
             run.events.extend(new_events)
             run.logs.extend(new_logs)
-            if run.workload == "classification":
-                if run.status == "starting" and any(event["event"] == "listening" for event in new_events):
+            if started_event:
+                if run.status == "starting" and any(event["event"] == started_event for event in new_events):
                     run.status = "running"
             elif run.flower_id is None:
                 for line in new_logs:
@@ -336,10 +317,10 @@ class RunManager:
                 )
             with events_path.open(encoding="utf-8") as events, logs_path.open(encoding="utf-8", errors="replace") as logs:
                 while cli.poll() is None and not run.stop.wait(0.12):
-                    self._drain(run, events, logs)
+                    self.drain(run, events, logs)
                     if link.poll() is not None:
                         raise RuntimeError("SuperLink exited while training.")
-                self._drain(run, events, logs)
+                self.drain(run, events, logs)
                 if run.stop.is_set() and run.flower_id:
                     try:
                         result = subprocess.run(
@@ -355,7 +336,7 @@ class RunManager:
                                 pass
                     except subprocess.TimeoutExpired:
                         pass
-                    self._drain(run, events, logs)
+                    self.drain(run, events, logs)
                 if not run.stop.is_set() and (cli.returncode or not any(e["event"] == "final" for e in run.events)):
                     raise RuntimeError("Flower exited before training completed. Check the log for details.")
         except (OSError, RuntimeError, ValueError) as exc:
@@ -370,80 +351,33 @@ class RunManager:
                     terminate(process)
                 except ProcessLookupError:
                     pass
-            self._finish(run, error)
+            self.finish(run, error)
 
-    def _execute_classification(self, run: Run) -> None:
-        process = None
-        error = None
-        events_path = run.directory / "events.jsonl"
-        logs_path = run.directory / "classification.log"
-        cmd = [sys.executable, "-m", "fedlora.demos.classification", "--output", str(run.directory)]
-        for key, value in run.settings.items():
-            cmd.extend((f"--{key}", str(value)))
-        env = os.environ | {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONUNBUFFERED": "1"}
-        try:
-            with logs_path.open("wb") as output:
-                process = subprocess.Popen(
-                    cmd, cwd=self.app.parent, stdout=output, stderr=subprocess.STDOUT,
-                    env=env, start_new_session=True,
-                )
-            while not events_path.exists() and process.poll() is None and not run.stop.wait(0.05):
-                pass
-            if events_path.exists():
-                with events_path.open(encoding="utf-8") as events, logs_path.open(encoding="utf-8", errors="replace") as logs:
-                    while process.poll() is None and not run.stop.wait(0.1):
-                        self._drain(run, events, logs)
-                    self._drain(run, events, logs)
-            else:
-                with self.lock:
-                    run.logs.extend(logs_path.read_text(errors="replace").splitlines())
-            if not run.stop.is_set() and (process.returncode or not (run.directory / "results.json").is_file()):
-                raise RuntimeError("The classification demo exited early. See its run log.")
-        except (OSError, RuntimeError, ValueError) as exc:
-            error = str(exc)
-        finally:
-            try:
-                terminate(process)
-            except ProcessLookupError:
-                pass
-            self._finish(run, error)
-
-    def _finish(self, run: Run, error: str | None) -> None:
+    def finish(self, run: Run, error: str | None) -> None:
         with self.lock:
             run.error = error
             run.status = "stopped" if run.stop.is_set() else "failed" if error else "completed"
             run.ended_at = time()
 
 
-def classification_settings(request: dict) -> dict:
-    if not isinstance(request, dict):
-        raise ValueError("Send classification settings as a JSON object.")
-    values = {name: request.get(name, default) for name, default in CLASSIFICATION_DEFAULTS.items()}
-    if type(values["rounds"]) is not int or not 1 <= values["rounds"] <= 20:
-        raise ValueError("Choose 1–20 rounds.")
-    if type(values["seed"]) is not int or not 0 <= values["seed"] < 2**32:
-        raise ValueError("Choose an unsigned 32-bit seed.")
-    if values["method"] not in CLASSIFICATION_METHODS:
-        raise ValueError("Choose a supported aggregation method.")
-    if type(values["dropout"]) not in (int, float) or not 0 <= values["dropout"] <= 1:
-        raise ValueError("Choose a dropout rate between 0 and 100%.")
-    return values
-
-
 def handler_for(manager: RunManager):
     assets = chat_assets(STATIC / "index.html", STATIC / "styles.css")
-    markup, content_type = assets["/"]
-    assets["/"] = (
-        markup.replace(b"<!-- CLASSIFICATION_PANEL -->", (STATIC / "classification_panel.html").read_bytes()),
-        content_type,
-    )
     assets["/app.js"] = ((STATIC / "app.js").read_bytes(), "text/javascript; charset=utf-8")
-    assets["/classification.js"] = ((STATIC / "classification.js").read_bytes(), "text/javascript; charset=utf-8")
-    assets["/classification.css"] = ((STATIC / "classification.css").read_bytes(), "text/css; charset=utf-8")
+    classification_demo.add_assets(assets)
 
     class Handler(InferenceHandler):
         model_output = log_dir = manager.output
         generation = Lock()
+
+        def send_snapshot(self, raw_query: str, **options) -> None:
+            query = parse_qs(raw_query)
+            try:
+                event_after = max(0, int(query.get("events", ["0"])[0]))
+                log_after = max(0, int(query.get("logs", ["0"])[0]))
+            except ValueError:
+                self.send_json({"error": "Invalid event or log cursor."}, HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(manager.snapshot(query.get("run", [""])[0], event_after, log_after, **options))
 
         def do_GET(self):
             url = urlsplit(self.path)
@@ -453,31 +387,10 @@ def handler_for(manager: RunManager):
                 self.send_json({"defaults": defaults, "datasets": splits})
             elif self.inference_get(url.path):
                 return
-            elif url.path == "/api/classification/options":
-                self.send_json({
-                    "defaults": CLASSIFICATION_DEFAULTS, "parameters": CLASSIFICATION_PARAMETERS,
-                    "devices": [device.describe() for device in CLASSIFICATION_DEVICES], "examples": classification_examples(),
-                })
-            elif url.path in ("/api/run", "/api/classification/run"):
-                query = parse_qs(url.query)
-                try:
-                    event_after = max(0, int(query.get("events", ["0"])[0]))
-                    log_after = max(0, int(query.get("logs", ["0"])[0]))
-                except ValueError:
-                    self.send_json({"error": "Invalid event or log cursor."}, HTTPStatus.BAD_REQUEST)
-                    return
-                workload = "classification" if url.path.startswith("/api/classification") else "flower"
-                self.send_json(manager.snapshot(query.get("run", [""])[0], event_after, log_after, workload))
-            elif url.path == "/api/classification/export":
-                try:
-                    run = manager.classification_run()
-                    records = (run.directory / "results.json").read_bytes() if run.status == "completed" else b""
-                except (RuntimeError, FileNotFoundError):
-                    records = b""
-                if records:
-                    self.send_data(records, "application/json", filename=f"{run.id}-classification.json")
-                else:
-                    self.send_json({"error": "Finish the classification run to export its results."}, HTTPStatus.NOT_FOUND)
+            elif url.path == "/api/run":
+                self.send_snapshot(url.query)
+            elif classification_demo.handle_get(self, manager, url):
+                return
             elif url.path in ("/api/export/events", "/api/export/log"):
                 data = manager.snapshot()
                 run = data["run"]
@@ -509,15 +422,7 @@ def handler_for(manager: RunManager):
                     manager.start(payload)
                 elif self.path == "/api/stop":
                     manager.cancel("flower")
-                elif self.path == "/api/classification/run":
-                    manager.start(payload, "classification")
-                elif self.path == "/api/classification/stop":
-                    manager.cancel("classification")
-                elif self.path == "/api/classification/predict":
-                    text = payload.get("text") if isinstance(payload, dict) else None
-                    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1000:
-                        raise ValueError("Enter an incident report between 1 and 1,000 characters.")
-                    self.send_json(compare_predictions(manager.classification_run().directory, text.strip()))
+                elif classification_demo.handle_post(self, manager, self.path, payload):
                     return
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)

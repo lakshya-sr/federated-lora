@@ -1,35 +1,17 @@
 """Launch a local TCP training demo using the standalone server and clients."""
 
 import argparse
-import json
 import signal
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from time import monotonic, sleep
+from time import sleep
 from uuid import uuid4
 
 from ..aggregation import FEDERATED_METHODS
 from ..distributed.data import split_for_devices
-
-
-def listening_port(events: Path, server: subprocess.Popen, timeout: float = 30) -> int:
-    deadline = monotonic() + timeout
-    offset = 0
-    while monotonic() < deadline:
-        if events.exists():
-            with events.open(encoding="utf-8") as stream:
-                stream.seek(offset)
-                while (line := stream.readline()).endswith("\n"):
-                    offset = stream.tell()
-                    event = json.loads(line)
-                    if event.get("event") == "listening":
-                        return event["port"]
-        if server.poll() is not None:
-            raise RuntimeError(f"training server exited with status {server.returncode} before it opened a port")
-        sleep(0.05)
-    raise RuntimeError("training server did not open a port before the startup deadline")
+from .processes import listening_port
 
 
 def demo(args: argparse.Namespace) -> None:

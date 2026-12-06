@@ -8,8 +8,8 @@ from zlib import crc32
 
 import numpy as np
 
-from ..adapters import Adapter, Factors
-from ..simulation import Job, TrainingResult
+from ...adapters import Adapter, Factors
+from ...simulation import Job, TrainingResult
 from .data import LABELS, Row, source_data
 
 MODEL = "incident-classifier"

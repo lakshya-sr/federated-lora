@@ -7,23 +7,25 @@ from pathlib import Path
 
 import numpy as np
 
-from ..adapters import Adapter
-from ..aggregation import FIXED_RANK_METHODS
-from ..backends import Backend
-from ..checkpoint import ModelConfig, read_checkpoint, save_checkpoint
-from ..distributed.client import Worker, fit, session_id
-from ..distributed.server import Network, serve
-from ..live import LiveSettings
-from ..profiles import Profile
-from ..simulation import Job, RunConfig
-from ..telemetry import file_sink
+from ...adapters import Adapter
+from ...aggregation import FIXED_RANK_METHODS
+from ...backends import Backend
+from ...checkpoint import ModelConfig, read_checkpoint, save_checkpoint
+from ...distributed.client import Worker, fit, session_id
+from ...distributed.server import Network, serve
+from ...live import LiveSettings
+from ...profiles import Profile
+from ...simulation import Job, RunConfig
+from ...telemetry import file_sink
 from .data import DEVICES, Device, holdout
 from .model import MODEL, PARAMETERS, Classifier, batch, predict, scores
 
 BASE = "classifier-base.npz"
 ADAPTER = "classifier-adapter.npz"
 EVENTS = "events.jsonl"
+RESULTS = "results.json"
 METHODS = ("compact", "dense", "fedit")
+DEFAULTS = {"rounds": 4, "seed": 17, "method": "compact", "dropout": 0.0}
 
 
 def evaluation_data(device: Device):

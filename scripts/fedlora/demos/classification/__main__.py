@@ -10,12 +10,10 @@ from pathlib import Path
 from time import sleep
 from uuid import uuid4
 
-from ..classification.data import DEVICES, training_data
-from ..classification.runtime import ADAPTER, EVENTS, METHODS, host, work
-from ..telemetry import file_sink
-from .__main__ import listening_port
-
-DEFAULTS = {"rounds": 4, "seed": 17, "method": "compact", "dropout": 0.0}
+from ...telemetry import file_sink
+from ..processes import listening_port
+from .data import DEVICES, training_data
+from .runtime import ADAPTER, DEFAULTS, EVENTS, METHODS, RESULTS, host, work
 
 
 def demo(directory: Path, rounds: int, seed: int, method: str, dropout: float) -> None:
@@ -79,10 +77,10 @@ def demo(directory: Path, rounds: int, seed: int, method: str, dropout: float) -
     summary["local_only"] = local
     summary["adapter_saved"] = (directory / ADAPTER).is_file()
     # The final TCP event is written before the independent client controls finish.
-    with (directory / "results.json").open("w", encoding="utf-8") as stream:
+    with (directory / RESULTS).open("w", encoding="utf-8") as stream:
         json.dump(summary, stream, indent=2, allow_nan=False)
         stream.write("\n")
-    print(f"Classification results: {directory / 'results.json'}", flush=True)
+    print(f"Classification results: {directory / RESULTS}", flush=True)
 
 
 def main():
