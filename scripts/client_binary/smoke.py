@@ -31,7 +31,7 @@ def smoke(binary: Path, model: str) -> None:
         command = [
             sys.executable, "-m", "fedlora.distributed.server", "--model", model,
             "--port", "0", "--min-clients", "1", "--max-clients", "1",
-            "--ticks", "1", "--events", str(events), "--reply-timeout", "180",
+            "--ticks", "1", "--events", str(events), "--join-timeout", "180", "--reply-timeout", "180",
             "--shutdown-grace", "3",
         ]
         client_args = ["--host", "127.0.0.1", "--id", "binary-smoke", "--rank", "2", "--steps", "1"]

@@ -1,0 +1,15 @@
+[lift]
+name = "fedlora-client"
+platforms = ["linux-aarch64"]
+
+[[lift.files]]
+name = "python.tar.gz"
+type = "tar.gz"
+
+[[lift.files]]
+name = "client.pex"
+type = "blob"
+
+[[lift.commands]]
+exe = "{python.tar.gz}/python/bin/python3.13"
+args = ["{client.pex}"]
