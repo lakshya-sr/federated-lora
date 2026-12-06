@@ -484,6 +484,7 @@ all five federated methods to their matched FP32 references.
 
 - [TCP fixture and TinyStories demos](scripts/fedlora/demos/README.md)
 - [Incident classification demo](scripts/fedlora/demos/classification/README.md)
+- [MASSIVE intent classification with BERT-Tiny](scripts/fedlora/demos/massive/README.md)
 
 ## Run the paired dropout pilot
 

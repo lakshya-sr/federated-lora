@@ -89,11 +89,8 @@ def host(directory: Path, cache: Path, rounds: int, seed: int, method: str) -> N
 
     dataset = manifest(directory)
     model = build_model(dataset["labels"], seed, cache)
-    if not (directory / BASE).exists():
-        calibration = read(directory / "calibration.jsonl")
-        print(f"Fitting the frozen-encoder baseline head on {len(calibration):,} training examples", flush=True)
-        model.fit_head(calibration, directory / BASE)
-        del calibration
+    print(f'Fitting the frozen-encoder baseline head on {dataset["calibration_examples"]:,} training examples', flush=True)
+    model.fit_head(read(directory / "calibration.jsonl"), directory / BASE)
     emit = file_sink(str(directory / EVENTS))
     emit({"event": "prepared", "parameters": model.parameters, **dataset})
     devices = dataset["devices"]
