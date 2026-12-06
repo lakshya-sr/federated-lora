@@ -262,7 +262,10 @@ class LanguageModel:
                     parameter.requires_grad_(False)
         return model
 
-    def train(self, job: Job, progress: Callable[[int], None] | None = None) -> TrainingResult:
+    def train(
+        self, job: Job, progress: Callable[[int], None] | None = None, *,
+        training_indices: tuple[int, ...] | None = None,
+    ) -> TrainingResult:
         model = self._client_model(job)
         generator = torch.Generator().manual_seed(self.seed + 257 * job.tick + job.profile.client_id)
         if self.data is None:
@@ -272,7 +275,8 @@ class LanguageModel:
                 tokens = examples[torch.randint(len(examples), (BATCH_SIZE,), generator=generator)]
                 return {"input_ids": tokens, "labels": tokens}
         else:
-            sample = self._dolly_sampler(self.data.clients[job.profile.client_id].train, generator)
+            indices = training_indices if training_indices is not None else self.data.clients[job.profile.client_id].train
+            sample = self._dolly_sampler(indices, generator)
         counts = self._train_steps(model, self._optimizer(model), job.profile.steps, sample, progress)
         frozen_parameter_bytes = sum(
             parameter.numel() * parameter.element_size()
@@ -306,7 +310,8 @@ class LanguageModel:
                 client_metrics = self._dolly_metrics(model, split.validation, name, limit)
                 client_perplexities.append(client_metrics[f"{name}_perplexity"])
                 metrics.update(client_metrics)
-            metrics["worst_client_perplexity"] = max(client_perplexities)
+            if client_perplexities:
+                metrics["worst_client_perplexity"] = max(client_perplexities)
             return metrics
 
     def _dolly_metrics(

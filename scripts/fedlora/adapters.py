@@ -1,6 +1,7 @@
 """Operations on effective LoRA weights, represented as B @ A."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 
 import numpy as np
 from numpy.typing import NDArray
@@ -17,6 +18,14 @@ class Factors:
 
 
 Adapter = dict[str, Factors]
+
+
+def a_digest(adapter: Adapter) -> str:
+    digest = sha256()
+    for name, pair in sorted(adapter.items()):
+        digest.update(name.encode("utf-8"))
+        digest.update(pair.a.astype("<f4", copy=False).tobytes())
+    return digest.hexdigest()
 
 
 def payload_bytes(adapter: Adapter) -> int:

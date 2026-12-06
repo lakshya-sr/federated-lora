@@ -1,19 +1,9 @@
 """Serialize only adapter factors and the metadata needed for a training task."""
 
-from hashlib import sha256
-
 from flwr.app import Array, ArrayRecord, ConfigRecord, Message, RecordDict
 
-from .adapters import Adapter, Factors
+from .adapters import Adapter, Factors, a_digest
 from .simulation import Job, TrainingResult
-
-
-def a_digest(adapter: Adapter) -> str:
-    digest = sha256()
-    for name, pair in sorted(adapter.items()):
-        digest.update(name.encode("utf-8"))
-        digest.update(pair.a.astype("<f4", copy=False).tobytes())
-    return digest.hexdigest()
 
 
 def encode_adapter(adapter: Adapter, *, only_b: bool = False) -> ArrayRecord:

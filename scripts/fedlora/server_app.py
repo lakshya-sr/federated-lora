@@ -4,6 +4,7 @@ import json
 import logging
 from dataclasses import asdict
 from pathlib import Path
+from itertools import cycle, islice
 from collections.abc import Sequence
 
 from flwr.app import Context
@@ -58,18 +59,22 @@ def main(grid: Grid, context: Context) -> None:
         eval_max_examples=int(options["eval-max-examples"]),
         learning_rate=float(options["learning-rate"]),
     )
+    nodes = sorted(grid.get_node_ids())
+    counts = backend.counts
+    if options["dataset-dir"]:
+        if len(nodes) != len(counts):
+            raise ValueError(f"the prepared split expects {len(counts)} Flower nodes, got {len(nodes)}")
+    else:
+        counts = tuple(islice(cycle(counts), len(nodes)))
     profiles = device_profiles(
         fixed_rank=config.fixed_rank,
-        counts=backend.counts,
+        counts=counts,
         precision_profile=precision_profile,
     )
     profiles = configure_devices(
         profiles, str(options.get("device-ranks", "")), str(options.get("device-steps", "")),
         str(options.get("device-delays", "")), fixed_rank=config.fixed_rank,
     )
-    nodes = sorted(grid.get_node_ids())
-    if len(nodes) != len(profiles):
-        raise ValueError(f"expected {len(profiles)} Flower nodes, got {len(nodes)}")
     roster = dict(zip(nodes, profiles, strict=True))
     if emit is not None:
         emit({"event": "roster", "profiles": [asdict(profile) for profile in profiles]})

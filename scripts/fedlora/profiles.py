@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from itertools import cycle
 
 import numpy as np
 
@@ -32,15 +33,16 @@ def device_profiles(
     counts: tuple[int, ...] = DEFAULT_EXAMPLE_COUNTS,
     precision_profile: str = "fp32",
 ) -> tuple[Profile, ...]:
-    if len(counts) != 5 or min(counts) < 1:
-        raise ValueError("expected five positive training example counts")
+    if not counts or min(counts) < 1:
+        raise ValueError("expected positive training example counts for at least one device")
     if precision_profile not in PRECISION_PROFILES:
         raise ValueError(f"unknown precision profile: {precision_profile}")
-    precisions = ("fp16", "fp16", "fp16", "nf4", "nf4") if precision_profile == "mixed" else (precision_profile,) * 5
+    precisions = ("fp16", "fp16", "fp16", "nf4", "nf4") if precision_profile == "mixed" else (precision_profile,)
+    templates = ((16, 8, 0), (8, 4, 0), (8, 4, 1), (4, 2, 1), (2, 1, 2))
     return tuple(
         Profile(client, fixed_rank or rank, steps, examples, delay, precision)
-        for client, (rank, steps, examples, delay, precision) in enumerate(
-            zip((16, 8, 8, 4, 2), (8, 4, 4, 2, 1), counts, (0, 0, 1, 1, 2), precisions, strict=True)
+        for client, (examples, (rank, steps, delay), precision) in enumerate(
+            zip(counts, cycle(templates), cycle(precisions))
         )
     )
 
@@ -62,7 +64,7 @@ def configure_devices(
     ):
         picked = tuple(map(int, spec.split(","))) if spec else tuple(getattr(p, field) for p in profiles)
         if len(picked) != len(profiles) or any(value not in allowed for value in picked):
-            raise ValueError(f"invalid five-device {field} override")
+            raise ValueError(f"invalid {field} override for {len(profiles)} devices")
         values.append(picked)
     return tuple(
         replace(profile, rank=rank, steps=local_steps, delay_ticks=delay)
