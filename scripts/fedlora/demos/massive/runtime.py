@@ -131,7 +131,10 @@ def work(directory: Path, cache: Path, port: int, device_id: str, rounds: int, s
     index = int(device_id.rsplit("-", 1)[1])
     train_seed = seed + index * 1024
     train = partial(model.train, data=model.batch(rows), seed=train_seed)
-    rank = 8 if method == "fedit" else device["rank"]
+    profile = Profile(
+        client_id=index, rank=8 if method == "fedit" else device["rank"],
+        steps=device["steps"], examples=len(rows), delay_ticks=0,
+    )
 
     def load_backend(options):
         if options != {"model": MODEL, "seed": seed}:
@@ -139,18 +142,21 @@ def work(directory: Path, cache: Path, port: int, device_id: str, rounds: int, s
         return Backend(model.initial_adapter, train, lambda _: {})
 
     fit(
-        Worker(("127.0.0.1", port), device_id, session_id(None), rank, device["steps"],
+        Worker(("127.0.0.1", port), device_id, session_id(None), profile.rank, profile.steps,
                seed=train_seed, reply_delay=index * 0.15, dropout_rate=dropout, reconnect_timeout=180),
-        load_backend, examples=len(rows), has_local_data=True,
+        load_backend, examples=profile.examples, has_local_data=True,
     )
 
-    adapter = model.initial_adapter(rank)
-    profile = Profile(index, rank, len(rows), device["steps"], 0)
+    emit = file_sink(str(directory / EVENTS))
+    adapter = model.initial_adapter(profile.rank)
+    emit({"event": "control-progress", "device": device_id, "completed": 0, "jobs": rounds})
     for step in range(rounds):
         adapter = train(Job(profile, step, 0, adapter, method)).adapter
+        emit({"event": "control-progress", "device": device_id, "completed": step + 1, "jobs": rounds})
     test = _holdout(model, directory / "test.jsonl", [device])
     metrics = evaluate(model, test, adapter)["devices"][device_id]
     (shard / "local-scores.json").write_text(json.dumps(metrics, allow_nan=False), encoding="utf-8")
+    emit({"event": "control-scored", "device": device_id})
 
 
 def evaluate_final(directory: Path, cache: Path, seed: int) -> dict:

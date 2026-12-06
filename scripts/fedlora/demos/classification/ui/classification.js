@@ -54,6 +54,10 @@
       Object.assign(node, { status: "Uploaded", tone: "good" });
       state.uploads++;
       state.bytes += event.bytes;
+    } else if (kind === "control-progress" && node) {
+      Object.assign(node, { control: event, status: "Local control", tone: "running" });
+    } else if (kind === "control-scored" && node) {
+      Object.assign(node, { status: "Control scored", tone: "good" });
     } else if (kind === "result" && node) {
       if (event.status === "buffered") state.buffer.add(String(client));
       if (!["buffered", "received"].includes(event.status)) {
@@ -112,12 +116,14 @@
       setBadge(badge, node?.status || "Ready", node?.tone || "neutral");
       const steps = make("div", "class-device-progress");
       const progress = make("progress");
-      progress.max = device.steps;
-      progress.value = node?.progress ?? 0;
-      progress.setAttribute("aria-label", `${device.name} local steps`);
-      steps.append(progress, make("span", "", node?.attempt === undefined
-        ? `${device.steps} steps / job`
-        : `Job ${node.attempt + 1} · ${progress.value}/${device.steps} steps`));
+      const control = node?.control;
+      progress.max = control?.jobs ?? device.steps;
+      progress.value = control?.completed ?? node?.progress ?? 0;
+      progress.setAttribute("aria-label", `${device.name} ${control ? "local-only jobs" : "local steps"}`);
+      const summary = control ? `${control.completed}/${control.jobs} local-only jobs`
+        : node?.attempt === undefined ? `${device.steps} steps / job`
+        : `Job ${node.attempt + 1} · ${progress.value}/${device.steps} steps`;
+      steps.append(progress, make("span", "", summary));
       row.append(detail, badge, steps);
       return row;
     });
