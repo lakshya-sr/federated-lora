@@ -9,7 +9,6 @@
   margin-bottom: 14px; border: 1px solid #3e3a50; border-radius: 12px;
   background: radial-gradient(ellipse at 100% 4%, #332840 0, transparent 62%), #1c1c27;
 }
-.class-kicker { color: var(--purple); font-size: .83rem; font-weight: 640; margin-bottom: 8px; }
 .class-hero p { color: var(--muted); font-size: .9rem; line-height: 1.6; margin-top: 8px; max-width: 61ch; }
 .class-model { display: grid; flex: 0 0 auto; gap: 5px; border-left: 1px solid #554761; padding-left: 24px; }
 .class-model strong { color: var(--purple); font: 650 1.55rem var(--mono); letter-spacing: -.05em; }
@@ -19,6 +18,7 @@
 .class-controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 12px 15px; margin-bottom: 14px; }
 .class-controls fieldset { display: flex; flex-wrap: wrap; gap: 12px; border: 0; padding: 0; margin: 0; }
 .class-controls label, .class-predict label { display: grid; gap: 4px; color: var(--muted); font-size: .79rem; font-weight: 600; }
+.class-controls label[hidden] { display: none; }
 .class-controls input, .class-controls select, .class-predict textarea, .class-transfer-tools select {
   background: var(--bg); border: 1px solid #3a3b47; color: var(--text); border-radius: 6px;
   min-height: 34px; padding: 5px 8px; font-size: .86rem;

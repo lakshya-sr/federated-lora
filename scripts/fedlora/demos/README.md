@@ -20,3 +20,7 @@ dropout, and aggregation events in `events.jsonl`. Open a saved checkpoint with
 ## Incident classification
 
 See the [classification demo](classification/README.md).
+
+## MASSIVE intent classification
+
+See the [BERT-Tiny and MASSIVE demo](massive/README.md).

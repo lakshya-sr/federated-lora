@@ -8,17 +8,17 @@
   const stop = $("class-stop");
   const predictButton = $("class-predict-button");
   const view = $("classification");
-  const state = { options: null, run: null, active: null, action: false, predicting: false };
+  const state = { demo: null, options: null, run: null, active: null, action: false, predicting: false };
   const percent = (value) => Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
   const change = (value) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${(value * 100).toFixed(1)} pp` : "—";
-  const post = (path, body) => request("/api/classification/" + path, {
+  const post = (demo, path, body) => request(`/api/${demo}/${path}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
 
   function reset() {
     Object.assign(state, {
       eventCount: 0, logCount: 0, devices: new Map(), clientIds: new Map(), points: new Map(),
-      logs: [], local: null, evaluation: null, lastCommit: null, merging: null, buffer: new Set(),
+      logs: [], local: null, test: null, profile: null, evaluation: null, lastCommit: null, merging: null, buffer: new Set(),
       uploads: 0, bytes: 0, drops: 0, dispatched: false,
     });
     $("class-predictions").hidden = true;
@@ -32,6 +32,7 @@
 
   function receive(event) {
     const { client, device, client_id, version, event: kind } = event;
+    if (kind === "prepared") state.profile = event.devices;
     if (kind === "registered") {
       state.clientIds.set(String(client_id), device);
       state.devices.set(device, { rank: event.rank, progress: 0, status: "Connected", tone: "info" });
@@ -70,6 +71,8 @@
       state.merging = null;
     } else if (kind === "local-only") {
       state.local = event.devices;
+    } else if (kind === "test-scores") {
+      state.test = event;
     }
     if (event.classification) state.points.set(version, event.classification);
   }
@@ -81,7 +84,7 @@
   }
 
   function renderPhases() {
-    const active = state.active === "classification";
+    const active = state.active === state.demo;
     const finished = !!state.evaluation;
     const evaluated = state.points.has(0);
     phase("base", evaluated ? "done" : active ? "active" : "waiting",
@@ -96,14 +99,14 @@
 
   function renderDevices() {
     const method = state.run?.settings.method || form.elements.namedItem("method").value;
-    const rows = state.options.devices.map((device) => {
+    const rows = (state.profile || state.options.devices).map((device) => {
       const node = state.devices.get(device.id);
       const row = make("div", "class-device");
       const detail = make("div");
       const rank = node?.rank ?? (method === "fedit" ? 8 : device.rank);
       detail.append(
         make("strong", "", device.name),
-        make("small", "", `${device.labels.join(" · ")} • ${device.examples} reports • Rank ${rank}`),
+        make("small", "", `${(device.domains || device.labels).join(" · ")} • ${device.examples.toLocaleString()} ${state.options.items} • Rank ${rank}`),
       );
       const badge = make("span");
       setBadge(badge, node?.status || "Ready", node?.tone || "neutral");
@@ -118,7 +121,9 @@
       row.append(detail, badge, steps);
       return row;
     });
-    $("class-device-list").replaceChildren(...rows);
+    $("class-device-list").replaceChildren(...(rows.length ? rows : [
+      make("p", "class-busy-note", "Start training to see the domain assigned to each device."),
+    ]));
   }
 
   function renderAggregation() {
@@ -136,7 +141,7 @@
     const ids = buffer.size && !evaluation ? [...buffer] : Object.keys(lastCommit?.accepted_ages || {});
     const rows = ids.map((id) => {
       const row = make("div", "class-cohort-entry");
-      const device = state.options.devices.find((item) => item.id === state.clientIds.get(id));
+      const device = (state.profile || state.options.devices).find((item) => item.id === state.clientIds.get(id));
       const policy = lastCommit?.update_policy?.[id];
       const weight = buffer.size && !evaluation ? "Queued" : policy
         ? `${percent(policy.effective_weight)} effective` : "Merged";
@@ -150,7 +155,8 @@
 
   function reportAccuracy(id, lossId, scores, defaultLoss) {
     $(id).textContent = percent(scores?.accuracy);
-    $(lossId).textContent = scores ? `Loss ${scores.loss.toFixed(3)} · ${scores.count} reports` : defaultLoss;
+    $(lossId).textContent = scores
+      ? `Loss ${scores.loss.toFixed(3)} · ${scores.count.toLocaleString()} ${state.options.items}` : defaultLoss;
   }
 
   function averageUnseen(metrics) {
@@ -166,50 +172,54 @@
   }
 
   function renderResults() {
-    const base = state.points.get(0);
+    const base = state.test ? state.test.pretrained : state.points.get(0);
     const version = state.evaluation?.version ?? state.lastCommit?.version;
-    const shared = version === undefined ? null : state.points.get(version);
-    reportAccuracy("class-base-accuracy", "class-base-loss", base?.overall, "On all desk holdouts");
-    reportAccuracy("class-shared-accuracy", "class-shared-loss", shared?.overall, "On the same holdouts");
+    const shared = state.test ? state.test.federated : version > 0 ? state.points.get(version) : null;
+    reportAccuracy("class-base-accuracy", "class-base-loss", base?.overall, "Waiting for baseline evaluation");
+    reportAccuracy("class-shared-accuracy", "class-shared-loss", shared?.overall,
+      state.evaluation?.version === 0 ? "No updates merged" : "Waiting for shared evaluation");
     $("class-unseen-accuracy").textContent = percent(averageUnseen(shared));
     $("class-unseen-reference").textContent = base
-      ? `${percent(averageUnseen(base))} pretrained${state.local ? ` · ${percent(averageUnseen({ devices: state.local }))} local only` : ""}`
-      : "On labels missing from each desk’s training data";
+      ? `${percent(averageUnseen(base))} baseline${state.local ? ` · ${percent(averageUnseen({ devices: state.local }))} local only` : ""}`
+      : "On labels absent from each device’s training shard";
     $("class-bytes").textContent = state.uploads ? byteLabel(state.bytes) : "—";
     $("class-uploads").textContent = state.uploads ? `${state.uploads} adapter uploads received` : "Across all successful uploads";
-    const labels = new Set(state.options.devices.flatMap((device) => device.labels));
+    const devices = state.profile || state.options.devices;
+    const useDomains = devices.some((device) => device.domains);
+    const labels = new Set(devices.flatMap((device) => device.domains || device.labels));
     const split = $("class-split").value;
-    $("class-transfer-description").textContent = {
-      unseen: "Accuracy on labels each desk has zero training examples for. Each comparison uses the same 72 held-out reports per desk.",
-      seen: "Accuracy on labels in the desk’s training shard. Each comparison uses the same 72 held-out reports per desk.",
-      overall: "Accuracy across all four labels on the same 144 held-out reports per desk.",
+    const filter = {
+      unseen: "Intents absent from each device’s shard", seen: "Intents present in each device’s shard",
+      overall: "All intents",
     }[split];
-    $("class-transfer-rows").closest("table").tHead.rows[0].cells[0].textContent = {
-      unseen: "Desk and unseen labels", seen: "Desk and locally observed labels", overall: "Desk and labels",
-    }[split];
-    $("class-transfer-rows").replaceChildren(...state.options.devices.map((device) => {
+    const splitName = state.test ? "Official MASSIVE test split" : state.options.history;
+    $("class-transfer-description").textContent = `${filter} · ${splitName}`;
+    $("class-transfer-delta").textContent = state.local ? "Shared vs. local-only" : "Shared vs. baseline";
+    $("class-transfer-rows").replaceChildren(...devices.map((device) => {
       const row = make("tr");
       const title = make("td");
-      const displayedLabels = [...labels].filter((label) => split === "overall" || device.labels.includes(label) === (split === "seen"));
+      const assigned = useDomains ? device.domains : device.labels;
+      const displayedLabels = [...labels].filter((label) => split === "overall" || assigned.includes(label) === (split === "seen"));
       title.append(make("strong", "", device.name), make("small", "", displayedLabels.join(" · ")));
-      const before = base?.devices[device.id][split].accuracy;
-      const after = shared?.devices[device.id][split].accuracy;
+      const before = base?.devices[device.id]?.[split]?.accuracy;
+      const local = state.local?.[device.id]?.[split]?.accuracy;
+      const after = shared?.devices[device.id]?.[split]?.accuracy;
       const delta = make("td");
-      showChange(delta, after - before);
-      row.append(title, make("td", "", percent(before)), make("td", "", percent(state.local?.[device.id][split].accuracy)),
+      showChange(delta, after - (state.local ? local : before));
+      row.append(title, make("td", "", percent(before)), make("td", "", percent(local)),
         make("td", "", percent(after)), delta);
       return row;
     }));
     if (state.points.size) {
       const rows = [...state.points].reverse().map(([number, metrics]) => {
         const row = make("tr");
-        row.append(...[number ? `Adapter v${number}` : "Pretrained", percent(metrics.overall.accuracy),
+        row.append(...[number ? `Adapter v${number}` : "Baseline", percent(metrics.overall.accuracy),
           metrics.overall.loss.toFixed(3), String(metrics.overall.count)].map((value) => make("td", "", value)));
         return row;
       });
       $("class-history-rows").replaceChildren(...rows);
     } else {
-      const cell = make("td", "", "Waiting for pretrained evaluation");
+      const cell = make("td", "", "Waiting for baseline evaluation");
       cell.colSpan = 4;
       const row = make("tr");
       row.append(cell);
@@ -219,7 +229,7 @@
 
   function render() {
     if (!state.options) return;
-    const running = state.active === "classification";
+    const running = state.active === state.demo;
     const stopping = state.run?.status === "stopping";
     config.disabled = running || state.action;
     start.disabled = !!state.active || state.action;
@@ -227,13 +237,13 @@
     stop.disabled = !!stopping || state.action;
     const notice = $("class-busy-note");
     const stopped = state.run?.status === "stopped";
-    notice.hidden = state.active !== "flower" && !stopped;
-    notice.textContent = state.active === "flower" ? "Finish the active Flower run to start this demo." : "Classification run stopped.";
+    notice.hidden = (!state.active || running) && !stopped;
+    notice.textContent = state.active && !running ? "Finish the active run to start this demo." : "Classification run stopped.";
     $("class-export").hidden = state.run?.status !== "completed";
     predictButton.disabled = !state.run?.base_ready || state.predicting;
     $("class-predict-note").textContent = state.run?.checkpoint ? "Both models are ready."
-      : state.run?.base_ready ? "Pretrained model is ready. Shared predictions appear after an adapter is saved."
-        : "Start a demo to prepare the pretrained classifier.";
+      : state.run?.base_ready ? "The baseline is ready. Shared predictions appear after an adapter is saved."
+        : "Start a demo to prepare the baseline classifier.";
     $("class-log").textContent = state.logs.join("\n") || "No run output yet.";
     renderPhases();
     renderDevices();
@@ -249,14 +259,35 @@
 
   let polling = false;
   async function poll() {
-    if (polling || view.hidden) return;
+    if (view.hidden) return;
+    const demo = location.hash === "#classification/massive" ? "massive" : "classification";
+    if (state.demo !== demo) {
+      Object.assign(state, { demo, options: null, run: null, predicting: false });
+      reset();
+      showError("");
+      start.disabled = true;
+      stop.hidden = true;
+      predictButton.disabled = true;
+      $("class-export").hidden = true;
+      $("class-demo").value = demo;
+      $("class-text").value = "";
+    }
+    if (polling) return;
     polling = true;
     try {
       if (!state.options) {
-        state.options = await request("/api/classification/options");
-        loadSettings(state.options.defaults);
-        $("class-parameters").textContent = state.options.parameters.toLocaleString();
-        $("class-examples").replaceChildren(...state.options.examples.map((example) => {
+        const options = await request(`/api/${demo}/options`);
+        if (state.demo !== demo) return;
+        state.options = options;
+        loadSettings(options.defaults);
+        $("class-title").textContent = options.title;
+        $("class-description").textContent = options.description;
+        $("class-history-split").textContent = options.history;
+        $("class-text-label").textContent = options.input;
+        $("class-client-control").hidden = demo !== "massive";
+        $("class-export").href = `/api/${demo}/export`;
+        $("class-parameters").textContent = options.parameters.toLocaleString();
+        $("class-examples").replaceChildren(...options.examples.map((example) => {
           const button = make("button", "button small ghost", example.label);
           button.type = "button";
           button.addEventListener("click", () => { $("class-text").value = example.text; });
@@ -264,7 +295,8 @@
         }));
       }
       const query = new URLSearchParams({ run: state.run?.id || "", events: state.eventCount, logs: state.logCount });
-      const update = await request(`/api/classification/run?${query}`);
+      const update = await request(`/api/${demo}/run?${query}`);
+      if (state.demo !== demo) return;
       const changedRun = state.run?.id !== update.run?.id;
       if (changedRun) {
         reset();
@@ -286,12 +318,13 @@
   }
 
   async function runAction(path, body) {
+    const demo = state.demo;
     state.action = true;
     showError("");
     render();
     try {
-      await post(path, body);
-      if (path === "run") state.active = "classification";
+      await post(demo, path, body);
+      if (path === "run") state.active = demo;
     } catch (error) {
       showError(error.message);
     } finally {
@@ -305,10 +338,15 @@
     event.preventDefault();
     if (start.disabled) return;
     const values = new FormData(form);
-    runAction("run", { rounds: +values.get("rounds"), method: values.get("method"),
-      dropout: +values.get("dropout") / 100, seed: +values.get("seed") });
+    const settings = { rounds: +values.get("rounds"), method: values.get("method"),
+      dropout: +values.get("dropout") / 100, seed: +values.get("seed") };
+    if (state.demo === "massive") settings.clients = +values.get("clients");
+    runAction("run", settings);
   });
   form.addEventListener("change", render);
+  $("class-demo").addEventListener("change", () => {
+    location.hash = $("class-demo").value === "massive" ? "classification/massive" : "classification";
+  });
   $("class-split").addEventListener("change", renderResults);
   stop.addEventListener("click", () => runAction("stop", {}));
 
@@ -339,10 +377,10 @@
     showError("");
     render();
     try {
-      const result = await post("predict", { text: $("class-text").value });
+      const result = await post(state.demo, "predict", { text: $("class-text").value });
       if (state.run?.id === runId) {
         const panel = $("class-predictions");
-        panel.replaceChildren(predictionPanel("Pretrained", result.base), predictionPanel("Shared adapter", result.shared));
+        panel.replaceChildren(predictionPanel(state.options.base, result.base), predictionPanel("Shared adapter", result.shared));
         panel.hidden = false;
       }
     } catch (error) {

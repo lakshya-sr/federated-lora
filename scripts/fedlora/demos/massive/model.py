@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from huggingface_hub import hf_hub_download
 from peft import LoraConfig, get_peft_model
 from torch import nn
 from torch.nn import functional as F
@@ -19,7 +20,6 @@ MODEL = "google/bert_uncased_L-2_H-128_A-2"
 REVISION = "30b0a37ccaaa32f332884b96992754e246e48c5f"
 MAX_LENGTH = 48
 BATCH_SIZE = 32
-PARAMETERS = 4_377_148  # Encoder without BERT's original pooler, plus 60 linear logits.
 TARGETS = ("query", "value")
 
 
@@ -28,9 +28,12 @@ class IntentModel:
         self.labels = labels
         self.seed = seed
         self.label_ids = {label: index for index, label in enumerate(labels)}
-        self.tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION, cache_dir=cache)
+        for filename in ("config.json", "model.safetensors", "vocab.txt"):
+            path = hf_hub_download(MODEL, filename, revision=REVISION, cache_dir=cache)
+        pretrained = Path(path).parent
+        self.tokenizer = AutoTokenizer.from_pretrained(pretrained)
         self.encoder = AutoModel.from_pretrained(
-            MODEL, revision=REVISION, cache_dir=cache, add_pooling_layer=False, use_safetensors=True,
+            pretrained, add_pooling_layer=False, use_safetensors=True,
         ).requires_grad_(False).eval()
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(seed)
@@ -97,6 +100,7 @@ class IntentModel:
         load_adapter(encoder, job.initial)
         encoder.train()
         inputs, targets = data
+        torch.manual_seed(seed + job.tick)
         generator = torch.Generator().manual_seed(seed + job.tick)
         optimizer = torch.optim.AdamW((p for p in encoder.parameters() if p.requires_grad), lr=0.003)
         token_count = example_count = 0
