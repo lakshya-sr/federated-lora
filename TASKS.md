@@ -15,6 +15,8 @@ These items are independent starting points for future conversations. Pick one b
 
 The pretrained `stories-llama` profile uses frozen base weights, FP32 NumPy LoRA training, and llama.cpp inference. Verified with two TCP clients, a real five-node Flower run, adapter reloads, and a clean TCP client import audit. The approximately 24 MB installed dependency target and 1B+ model scaling remain open. [Setup](scripts/fedlora/demos/README.md#pretrained-tinystories-llama-on-lightweight-clients) · [Verification report](outputs/numpy-client/README.md)
 
+Reusing the server-side GGUF converter cut median final-adapter availability from 20.4 s to 10.0 s in the two-round TCP benchmark. Both committed versions in both formats matched the baseline byte for byte. The benchmark uses an existing exported base bundle. [Converter benchmark](outputs/application-profile/WARM_CONVERTER.md)
+
 ## DEVICE-01 · Physical multi-device run
 
 Use the [Android guide](scripts/client_binary/ANDROID.md) with an ARM64 phone and a computer on the same LAN. Start with the fixture handshake, then train full TinyStories with local Dolly shards. Disconnect a client mid-run, reconnect it, and capture server commits, duplicate suppression, and accepted updates. Record device model, peak RSS, launch-to-first-upload time, warm step times, and final adapter version. Use the `RELEASE-01` archive to validate the optimized client.

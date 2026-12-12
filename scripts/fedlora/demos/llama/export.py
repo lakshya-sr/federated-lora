@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -84,24 +85,57 @@ class AdapterPublisher:
         self.output.mkdir(parents=True, exist_ok=True)
         if any(self.output.iterdir()):
             raise ValueError("adapter output directory must be empty for a new run")
-        self.pool = ThreadPoolExecutor(max_workers=1)
         self.pending = deque()
 
     def __enter__(self):
+        self.worker = subprocess.Popen(
+            [sys.executable, str(Path(__file__).with_name("_adapter_converter.py")),
+             str(self.converter / "convert_lora_to_gguf.py")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+        )
+        self.pool = ThreadPoolExecutor(max_workers=1)
         return self
 
     def __exit__(self, exc_type, *_):
-        self.pool.shutdown(cancel_futures=exc_type is not None)
-        if exc_type is None:
-            for future in self.pending:
-                future.result()
+        finished = False
+        try:
+            if exc_type is None:
+                for future in self.pending:
+                    future.result()
+                finished = bool(self.pending)
+        finally:
+            if not finished:
+                self.worker.terminate()
+            try:
+                self.pool.shutdown(cancel_futures=True)
+            finally:
+                with suppress(BrokenPipeError):
+                    self.worker.stdin.close()
+                self.worker.stdout.close()
+                self.worker.wait()
 
     def submit(self, version: int, adapter: Adapter):
         if len(self.pending) == 2:
-            self.pending.popleft().result()
-        self.pending.append(self.pool.submit(self._publish, version, adapter))
+            self.pending[0].result()
+            self.pending.popleft()
+        previous = self.pending[-1] if self.pending else None
+        self.pending.append(self.pool.submit(self._publish, version, adapter, previous))
 
-    def _publish(self, version, adapter):
+    def _convert(self, peft_dir: Path, gguf: Path) -> None:
+        args = [str(peft_dir), "--base", str(self.source), "--outtype", "f32", "--outfile", str(gguf)]
+        try:
+            self.worker.stdin.write(json.dumps(args) + "\n")
+            self.worker.stdin.flush()
+        except BrokenPipeError as error:
+            raise RuntimeError("convert_lora_to_gguf.py worker exited before conversion") from error
+        if self.worker.stdout.readline() != "ok\n":
+            raise RuntimeError("convert_lora_to_gguf.py worker exited during conversion")
+        if not gguf.is_file() or gguf.stat().st_size == 0:
+            raise RuntimeError("convert_lora_to_gguf.py did not write an adapter")
+
+    def _publish(self, version, adapter, previous):
+        if previous is not None:
+            previous.result()
         arrays = {f"{name}.lora_{side}.weight": np.ascontiguousarray(getattr(factors, side.lower()))
                   for name, factors in adapter.items() for side in ("A", "B")}
         ranks = {factors.rank for factors in adapter.values()}
@@ -120,9 +154,7 @@ class AdapterPublisher:
             staging = root / "version"
             staging.mkdir()
             np.savez(staging / "global_lora.npz", **arrays)
-            _run_converter(self.converter, "convert_lora_to_gguf.py", peft_dir,
-                           "--base", self.source, "--outtype", "f32",
-                           "--outfile", staging / "global_lora.gguf")
+            self._convert(peft_dir, staging / "global_lora.gguf")
             directory = f"version-{version}"
             staging.rename(self.output / directory)
             manifest = root / "latest.json"

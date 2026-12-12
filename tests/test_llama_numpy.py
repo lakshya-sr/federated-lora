@@ -1,4 +1,4 @@
-"""Check the NumPy client math against the server's reference implementation."""
+"""Check NumPy LLaMA training and adapter publishing."""
 
 import json
 import os
@@ -10,6 +10,56 @@ from pathlib import Path
 import numpy as np
 
 from fedlora.adapters import Factors
+
+
+@unittest.skipUnless(find_spec("safetensors"), "requires safetensors")
+class LlamaPublisherTests(unittest.TestCase):
+    def setUp(self):
+        from fedlora.demos.llama.export import AdapterPublisher
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.output = directory / "published"
+        (directory / "base.json").write_text('{"weights_sha256": "base"}', encoding="utf-8")
+        (directory / "convert_lora_to_gguf.py").write_text(
+            """import json
+import os
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":
+    adapter = Path(sys.argv[1])
+    config = json.loads((adapter / "adapter_config.json").read_text())
+    Path(sys.argv[-1]).write_text(str(os.getpid()))
+    print("converter wrote output")
+    sys.exit(3 if config["r"] == 3 else 0)
+""",
+            encoding="utf-8",
+        )
+        self.publisher = AdapterPublisher(directory, directory, self.output, directory)
+
+    def adapter(self, rank):
+        return {"q_proj": Factors(np.ones((rank, 4), dtype=np.float32),
+                                  np.ones((4, rank), dtype=np.float32))}
+
+    def test_converts_multiple_versions_in_one_process(self):
+        with self.publisher as publisher:
+            publisher.submit(1, self.adapter(2))
+            publisher.submit(2, self.adapter(2))
+        for version in (1, 2):
+            directory = self.output / f"version-{version}"
+            self.assertEqual((directory / "global_lora.gguf").read_text(), str(publisher.worker.pid))
+            self.assertTrue((directory / "global_lora.npz").is_file())
+        self.assertEqual(json.loads((self.output / "latest.json").read_text())["version"], 2)
+        self.assertEqual(publisher.worker.returncode, 0)
+
+    def test_failed_conversion_preserves_last_complete_version(self):
+        with self.assertRaisesRegex(RuntimeError, "worker exited during conversion"):
+            with self.publisher as publisher:
+                publisher.submit(1, self.adapter(2))
+                publisher.submit(2, self.adapter(3))
+                publisher.submit(3, self.adapter(2))
+        self.assertEqual({path.name for path in self.output.iterdir()}, {"version-1", "latest.json"})
+        self.assertEqual(json.loads((self.output / "latest.json").read_text())["version"], 1)
 
 
 @unittest.skipUnless(all(find_spec(name) for name in ("torch", "transformers", "peft")),
