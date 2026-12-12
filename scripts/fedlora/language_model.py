@@ -191,6 +191,9 @@ class LanguageModel:
             lr=self.learning_rate,
         )
 
+    def _batch_loss(self, model: torch.nn.Module, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        return model(**batch).loss
+
     def _train_steps(
         self,
         model: torch.nn.Module,
@@ -204,7 +207,7 @@ class LanguageModel:
         for step in range(1, steps + 1):
             batch = sample()
             optimizer.zero_grad()
-            model(**batch).loss.backward()
+            self._batch_loss(model, batch).backward()
             optimizer.step()
             input_tokens += (
                 int(batch["attention_mask"].sum())
@@ -293,13 +296,11 @@ class LanguageModel:
         self, model: torch.nn.Module, indices: tuple[int, ...], name: str, limit: int,
     ) -> dict[str, float | int]:
         subset = indices[:limit or None]
-        batch_size = 16 if self.name == COMPACT_MODEL else BATCH_SIZE
         total = 0
         nll = 0.0
-        for offset in range(0, len(subset), batch_size):
-            batch = self._dolly_batches.batch(subset[offset:offset + batch_size])
+        for batch in self._evaluation_batches(subset):
             tokens = int(batch["labels"][:, 1:].ne(-100).sum())
-            nll += model(**batch).loss.item() * tokens
+            nll += self._batch_loss(model, batch).item() * tokens
             total += tokens
         loss = nll / total
         return {
@@ -308,6 +309,11 @@ class LanguageModel:
             f"{name}_validation_tokens": total,
             f"{name}_validation_examples": len(subset),
         }
+
+    def _evaluation_batches(self, indices: tuple[int, ...]) -> Iterator[dict[str, torch.Tensor]]:
+        batch_size = 16 if self.name == COMPACT_MODEL else BATCH_SIZE
+        for offset in range(0, len(indices), batch_size):
+            yield self._dolly_batches.batch(indices[offset:offset + batch_size])
 
     def fit_central(
         self, rank: int, ticks: int, steps_per_tick: int, *, full_holdout: bool = False,

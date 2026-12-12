@@ -66,7 +66,9 @@ def factorize_dense(dense: NDArray[np.float64], rank: int) -> Factors:
     return Factors(vt[:rank].astype(np.float32), (u[:, :rank] * singular[:rank]).astype(np.float32))
 
 
-def refactor(factors: Factors, rank: int, *, compact: bool) -> Factors:
+def refactor(factors: Factors, rank: int, *, compact: bool, dense_when_full_core: bool = False) -> Factors:
+    if dense_when_full_core and factors.rank >= max(factors.b.shape[0], factors.a.shape[1]):
+        compact = False
     if not compact:
         return factorize_dense(factors.b.astype(np.float64) @ factors.a.astype(np.float64), rank)
     left, core, right = _qr_core(factors)

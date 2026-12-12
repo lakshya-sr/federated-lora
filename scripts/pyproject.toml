@@ -26,6 +26,7 @@ clientapp = "fedlora.distributed.flower_client:app"
 
 [tool.flwr.app.config]
 model = "fixture"
+tinystories-demo = false
 method = "compact"
 outages = "correlated"
 dropout-rate = 0.3

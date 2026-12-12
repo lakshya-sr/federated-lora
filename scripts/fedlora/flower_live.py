@@ -6,6 +6,7 @@ from time import monotonic, sleep
 from flwr.serverapp import Grid
 
 from .adapters import Adapter
+from .influence import BackgroundDiagnostics
 from .flower_records import read_training_result, train_message
 from .live import Arrival, LiveSettings, Pending, run_buffered
 from .profiles import Profile
@@ -26,6 +27,7 @@ def run_live(
     save_final: SaveFinal | None = None,
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
+    diagnostics: BackgroundDiagnostics | None = None,
 ) -> Iterator[dict]:
     def dispatch(tasks: Sequence[Pending]) -> list[str]:
         return list(grid.push_messages([
@@ -54,4 +56,5 @@ def run_live(
     yield from run_buffered(
         config, settings, nodes, initial, evaluate, dispatch=dispatch, collect=collect,
         measure=measure, emit=emit, save_final=save_final, clock=clock, pause=pause,
+        diagnostics=diagnostics,
     )

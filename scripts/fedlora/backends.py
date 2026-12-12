@@ -32,6 +32,7 @@ def get_backend(
     max_length: int = 128,
     eval_max_examples: int = 64,
     learning_rate: float = 0.005,
+    tinystories_demo: bool = False,
 ) -> Backend:
     if dataset_dir and name not in ("tinystories", "tinystories-2k"):
         raise ValueError("prepared Dolly splits require a TinyStories model")
@@ -51,7 +52,12 @@ def get_backend(
         if not isfinite(learning_rate) or learning_rate <= 0:
             raise ValueError("learning rate must be positive and finite")
         data = load_dolly(Path(dataset_dir).resolve()) if dataset_dir else None
-        trainer = LanguageModel(name, seed, data, max_length, eval_max_examples, learning_rate)
+        if tinystories_demo and name == "tinystories" and data is not None:
+            from .demos.tinystories import TinyStoriesDemo
+
+            trainer = TinyStoriesDemo(name, seed, data, max_length, eval_max_examples, learning_rate)
+        else:
+            trainer = LanguageModel(name, seed, data, max_length, eval_max_examples, learning_rate)
         if data is None:
             return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate)
         counts = tuple(len(split.train) for split in data.clients)

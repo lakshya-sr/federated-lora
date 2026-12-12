@@ -3,13 +3,42 @@ from dataclasses import replace
 
 import numpy as np
 
+from fedlora import fixture
 from fedlora.adapters import Factors
-from fedlora.influence import CommitMeasurement, adapter_distance, gini
+from fedlora.influence import BackgroundDiagnostics, CommitMeasurement, adapter_distance, gini
 from fedlora.profiles import device_profiles
-from fedlora.simulation import Reply, RunConfig, UpdateBuffer
+from fedlora.simulation import DemoRunConfig, Reply, RunConfig, TrainingResult, UpdateBuffer, simulate
 
 
 class InfluenceTests(unittest.TestCase):
+    def test_demo_emits_ordered_exact_influence_and_final_validation(self):
+        profiles = device_profiles(counts=(20, 10, 5))
+        initial = fixture.initial_adapter(17, 16)
+        def train(jobs):
+            return {job.profile.client_id: TrainingResult(fixture.train(job, 17)) for job in jobs}
+        def evaluate(adapter):
+            return fixture.evaluate(adapter, 17)
+        config = DemoRunConfig(ticks=3, buffer_size=2, outages="none")
+        sync = list(simulate(config, initial, train, evaluate, profiles=profiles, measure=True))
+        events = []
+        with BackgroundDiagnostics(events.append, range(len(profiles))) as diagnostics:
+            for row in simulate(config, initial, train, evaluate, profiles=profiles, measure=True, diagnostics=diagnostics):
+                events.append({"event": "tick", **row})
+        expected = {row["version"]: row for row in sync if "influence_gini" in row}
+        actual = [event for event in events if event["event"] == "influence"]
+        self.assertEqual([row["version"] for row in actual], list(expected))
+        for influence in actual:
+            version = influence["version"]
+            published = next(event for event in events if event["event"] == "tick" and event["version"] == version)
+            self.assertLess(events.index(published), events.index(influence))
+            self.assertEqual(influence["leave_one_out_influence"], expected[version]["leave_one_out_influence"])
+            self.assertEqual(influence["influence_gini"], expected[version]["influence_gini"])
+        last = events[-1]
+        self.assertEqual(last["event"], "validation")
+        self.assertEqual(last["version"], sync[-1]["version"])
+        last_reference = next(row for row in reversed(sync) if "fixture_mse" in row)
+        self.assertEqual(last["fixture_mse"], last_reference["fixture_mse"])
+
     def test_distance_is_invariant_to_factor_basis(self):
         a = np.array([[1, 2], [3, 4]], dtype=np.float32)
         b = np.array([[1, 2], [2, -1]], dtype=np.float32)

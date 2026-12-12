@@ -8,6 +8,7 @@ import re
 import socketserver
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from math import isfinite
 from pathlib import Path
@@ -19,9 +20,10 @@ from ..adapters import Adapter, a_digest
 from ..backends import Backend, get_backend
 from ..aggregation import FEDERATED_METHODS, FIXED_RANK_METHODS, METHODS
 from ..checkpoint import ModelConfig, save_checkpoint
+from ..influence import BackgroundDiagnostics
 from ..live import Arrival, LiveSettings, Pending, run_buffered
 from ..profiles import CLIENT_PRECISIONS, Profile
-from ..simulation import Job, RunConfig, SaveFinal, TrainingResult, simulate
+from ..simulation import DemoRunConfig, Job, RunConfig, SaveFinal, TrainingResult, simulate
 from ..telemetry import EventSink
 from .data import read_local_examples
 from .protocol import (
@@ -316,7 +318,7 @@ def serve(
     client_options: dict, load_backend: Callable[[], Backend], emit: EventSink,
     save_final: SaveFinal | None = None, measure: bool = False, token: str = "",
     requires_local_data: bool = False, supported_precisions: tuple[str, ...] = CLIENT_PRECISIONS,
-    evaluate_on_commit: bool = False,
+    evaluate_on_commit: bool = False, defer_diagnostics: bool = False,
 ) -> None:
     """Coordinate clients for any task that supplies a LoRA backend."""
     mailbox = Mailbox(
@@ -337,19 +339,22 @@ def serve(
             backend = load_backend()
             initial, evaluate = backend.initial_adapter(config.global_rank), backend.evaluate
 
-            if config.synchronous:
-                rows = simulate(
-                    config, initial, mailbox.train_round, evaluate, profiles=tuple(profiles.values()),
-                    emit=emit, measure=measure, save_final=save_final, checkpoint_each_tick=evaluate_on_commit,
-                )
-            else:
-                rows = run_buffered(
-                    config, settings, profiles, initial, evaluate, dispatch=mailbox.dispatch,
-                    collect=mailbox.collect, measure=measure, emit=emit, save_final=save_final,
-                    evaluate_on_commit=evaluate_on_commit,
-                )
-            for row in rows:
-                emit(row if "event" in row else {"event": "initial" if row["tick"] == -1 else "tick", **row})
+            background = BackgroundDiagnostics(emit, (p.client_id for p in profiles.values())) if defer_diagnostics else nullcontext()
+            with background as diagnostics:
+                if config.synchronous:
+                    rows = simulate(
+                        config, initial, mailbox.train_round, evaluate, profiles=tuple(profiles.values()),
+                        emit=emit, measure=measure, save_final=save_final, checkpoint_each_tick=evaluate_on_commit,
+                        diagnostics=diagnostics,
+                    )
+                else:
+                    rows = run_buffered(
+                        config, settings, profiles, initial, evaluate, dispatch=mailbox.dispatch,
+                        collect=mailbox.collect, measure=measure, emit=emit, save_final=save_final,
+                        evaluate_on_commit=evaluate_on_commit, diagnostics=diagnostics,
+                    )
+                for row in rows:
+                    emit(row if "event" in row else {"event": "initial" if row["tick"] == -1 else "tick", **row})
             if config.synchronous:
                 emit({"event": "final", "version": row["version"]})
             mailbox.finish()
@@ -365,7 +370,9 @@ def serve(
 
 
 def run(args: argparse.Namespace) -> None:
-    config = RunConfig(
+    tinystories = args.model == "tinystories"
+    config_type = DemoRunConfig if tinystories else RunConfig
+    config = config_type(
         seed=args.seed, ticks=args.ticks, method=args.method, outages="none", dropout_rate=0,
         global_rank=8 if args.method in FIXED_RANK_METHODS else 16, buffer_size=args.buffer_size,
         max_age=args.max_staleness, example_cap=args.example_cap, clip_norm=args.clip_norm,
@@ -390,9 +397,9 @@ def run(args: argparse.Namespace) -> None:
     def load_backend() -> Backend:
         if args.model != "tinystories":
             return get_backend(args.model, args.seed)
-        from ..language_model import LanguageModel
+        from ..demos.tinystories import TinyStoriesDemo
 
-        trainer = LanguageModel(
+        trainer = TinyStoriesDemo(
             args.model, args.seed, read_local_examples(args.validation_file, validation=True),
             args.max_length, args.eval_max_examples, args.learning_rate,
         )
@@ -413,6 +420,7 @@ def run(args: argparse.Namespace) -> None:
         save_final=save_final if args.checkpoint else None, measure=args.measure,
         token=os.environ.get(TOKEN_ENV, ""), requires_local_data=args.model == "tinystories",
         supported_precisions=("fp32",) if args.model == "fixture" else CLIENT_PRECISIONS,
+        defer_diagnostics=tinystories,
     )
 
 def main() -> None:

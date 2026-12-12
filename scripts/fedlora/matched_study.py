@@ -9,7 +9,7 @@ from pathlib import Path
 from time import perf_counter
 
 from .backends import Backend, get_backend
-from .baselines import FIXED_RANK_METHODS
+from .aggregation import FIXED_RANK_METHODS
 from .dropout_study import _write_run
 from .profiles import Profile, device_profiles
 from .simulation import RunConfig, TrainBatch, simulate

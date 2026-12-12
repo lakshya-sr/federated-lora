@@ -5,7 +5,7 @@ import json
 from collections.abc import Sequence
 
 from .backends import get_backend
-from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS
+from .aggregation import FEDERATED_METHODS, FIXED_RANK_METHODS
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, device_profiles
 from .simulation import Job, RunConfig, TrainingResult, simulate
 

@@ -1,7 +1,7 @@
 """Tokenize Dolly prompts with response-only labels."""
 
 from dataclasses import dataclass, field
-from typing import Sequence
+from collections.abc import Iterator, Sequence
 
 import torch
 from transformers import PreTrainedTokenizerBase
@@ -58,3 +58,16 @@ class DollyBatches:
             attention[row, :len(source)] = 1
             labels[row, :len(target)] = torch.tensor(target)
         return {"input_ids": inputs, "attention_mask": attention, "labels": labels}
+
+    def budgeted_batches(
+        self, indices: Sequence[int], *, max_tokens: int, max_examples: int,
+    ) -> Iterator[dict[str, torch.Tensor]]:
+        lengths = {index: len(self._encode(index)[0]) for index in indices}
+        group = []
+        for index in sorted(indices, key=lengths.__getitem__):
+            if group and (len(group) == max_examples or (len(group) + 1) * lengths[index] > max_tokens):
+                yield self.batch(group)
+                group = []
+            group.append(index)
+        if group:
+            yield self.batch(group)

@@ -7,7 +7,7 @@ from math import isfinite
 from time import monotonic, sleep
 
 from .adapters import Adapter, payload_bytes
-from .influence import CommitMeasurement
+from .influence import BackgroundDiagnostics, CommitMeasurement
 from .profiles import Profile, precision_metadata
 from .simulation import Evaluate, Job, Reply, RunConfig, SaveFinal, TrainingResult, UpdateBuffer
 from .telemetry import EventSink
@@ -60,6 +60,7 @@ def run_buffered(
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
     evaluate_on_commit: bool = False,
+    diagnostics: BackgroundDiagnostics | None = None,
 ) -> Iterator[dict]:
     if config.synchronous:
         raise ValueError("buffered transport requires a versioned SVD aggregation method")
@@ -117,14 +118,20 @@ def run_buffered(
         measurement = CommitMeasurement() if measure else None
         accepted = buffer.commit(
             now, force=done, policy_log=policy_log, measurement=measurement, emit=emit,
+            defer_influence=diagnostics is not None,
         )
         if accepted:
             yield {
                 "event": "commit", "version": buffer.version, "accepted_ages": accepted,
                 "update_policy": policy_log,
-                **(measurement.record(influence) if measurement is not None else {}),
-                **(evaluate(buffer.current) if evaluate_on_commit else {}),
+                **(measurement.published_record(influence) if measurement is not None else {}),
+                **(evaluate(buffer.current) if evaluate_on_commit and diagnostics is None else {}),
             }
+            if diagnostics is not None:
+                if measurement is not None:
+                    diagnostics.measure(buffer.version, measurement)
+                if evaluate_on_commit and not done:
+                    diagnostics.preview(buffer.version, evaluate, buffer.current)
         if done:
             break
 
@@ -153,6 +160,8 @@ def run_buffered(
 
         pause(0.1)
 
+    if diagnostics is not None:
+        diagnostics.finish()
     metrics = evaluate(buffer.current)
     if save_final is not None:
         save_final(buffer.version, buffer.current)

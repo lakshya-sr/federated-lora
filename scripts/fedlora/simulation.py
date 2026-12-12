@@ -3,21 +3,24 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import partial
 from math import isfinite
 from time import perf_counter
+from typing import ClassVar
 
 import numpy as np
 
 from .adapters import Adapter, check_adapter, payload_bytes, project
 from .aggregation import FEDERATED_METHODS, METHODS, Merge
 from .aggregation.flora import fresh_adapter
-from .influence import CommitMeasurement, adapter_distance
+from .influence import BackgroundDiagnostics, CommitMeasurement, adapter_distance
 from .profiles import OUTAGE_PATTERNS, Profile, device_profiles, lost_uploads, precision_metadata
 from .telemetry import EventSink
 
 
 @dataclass(frozen=True)
 class RunConfig:
+    dense_when_full_core: ClassVar[bool] = False
     seed: int = 17
     ticks: int = 8
     method: str = "compact"
@@ -52,6 +55,10 @@ class RunConfig:
     @property
     def synchronous(self) -> bool:
         return METHODS[self.method].synchronous
+
+
+class DemoRunConfig(RunConfig):
+    dense_when_full_core = True
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,17 @@ def apply_updates(
     return METHODS[config.method].aggregate(Merge(current, version, replies, config, policy_log))
 
 
+def _leave_one_out(
+    previous: Adapter, published: Adapter, version: int, replies: list[Reply], config: RunConfig,
+) -> dict[int, float]:
+    omitted = {}
+    for index, reply in enumerate(replies):
+        retained = replies[:index] + replies[index + 1:]
+        counterfactual = apply_updates(previous, version, retained, config) if retained else previous
+        omitted[reply.job.profile.client_id] = adapter_distance(published, counterfactual)
+    return omitted
+
+
 class UpdateBuffer:
     """Hold versioned client replies until a size or time limit triggers a commit."""
 
@@ -150,6 +168,7 @@ class UpdateBuffer:
         policy_log: dict[int, dict[str, float]] | None = None,
         measurement: CommitMeasurement | None = None,
         emit: EventSink | None = None,
+        defer_influence: bool = False,
     ) -> dict[int, int]:
         ready = (
             force or self.config.synchronous or len(self._replies) >= self.config.buffer_size
@@ -168,14 +187,12 @@ class UpdateBuffer:
         started = perf_counter() if measurement is not None else 0.0
         published = apply_updates(previous, self.version, replies, self.config, policy_log=policy_log)
         if measurement is not None:
-            elapsed = perf_counter() - started
-            omitted = {}
-            for index, reply in enumerate(replies):
-                retained = replies[:index] + replies[index + 1:]
-                counterfactual = apply_updates(previous, self.version, retained, self.config) if retained else previous
-                omitted[reply.job.profile.client_id] = adapter_distance(published, counterfactual)
-            measurement.aggregation_seconds = elapsed
-            measurement.leave_one_out = omitted
+            measurement.aggregation_seconds = perf_counter() - started
+            compute = partial(_leave_one_out, previous, published, self.version, replies, self.config)
+            if defer_influence:
+                measurement.deferred = compute
+            else:
+                measurement.leave_one_out = compute()
         self.current = published
         self._replies.clear()
         self.version += 1
@@ -198,6 +215,7 @@ def simulate(
     outage_seed: int | None = None,
     emit: EventSink | None = None,
     save_final: SaveFinal | None = None,
+    diagnostics: BackgroundDiagnostics | None = None,
 ) -> Iterator[dict]:
     if profiles is None:
         profiles = device_profiles(fixed_rank=config.fixed_rank)
@@ -208,6 +226,7 @@ def simulate(
     buffer = UpdateBuffer(config, initial, config.max_wait)
     influence = {profile.client_id: 0.0 for profile in profiles}
     report_storage = measure or any(profile.precision != "fp32" for profile in profiles)
+    previews = diagnostics is not None and evaluate_on_commit and not checkpoint_each_tick and evaluate_full is None
     yield {"tick": -1, "version": buffer.version, **precision_metadata(profiles), **evaluate(initial)}
 
     for tick in range(config.ticks + max_delay):
@@ -265,11 +284,12 @@ def simulate(
         started = perf_counter() if time_aggregation else 0.0
         accepted = buffer.commit(
             tick, force=last_tick, policy_log=policy_log, measurement=measurement, emit=emit,
+            defer_influence=diagnostics is not None,
         )
         elapsed = perf_counter() - started if time_aggregation else 0.0
 
         should_evaluate = checkpoint_each_tick or (bool(accepted) if evaluate_on_commit else last_tick)
-        metrics = evaluate(buffer.current) if should_evaluate else {}
+        metrics = evaluate(buffer.current) if should_evaluate and not previews else {}
         if last_tick and evaluate_full is not None:
             metrics = {**metrics, "full_holdout": evaluate_full(buffer.current)}
         yield {
@@ -282,7 +302,7 @@ def simulate(
             "expired": expired,
             "repeated": repeated,
             **({"update_policy": policy_log} if record_policy else {}),
-            **(measurement.record(influence) if measurement is not None and accepted else {}),
+            **(measurement.published_record(influence) if measurement is not None and accepted else {}),
             **({"aggregation_seconds": elapsed} if time_aggregation and not measure and accepted else {}),
             "input_tokens": sum(result.input_tokens for result in trained.values()),
             "supervised_tokens": sum(result.supervised_tokens for result in trained.values()),
@@ -299,5 +319,14 @@ def simulate(
             } if measure or time_aggregation or config.method in ("ffa-lora", "flora", "flexlora") else {}),
             **metrics,
         }
+        if diagnostics is not None and accepted:
+            if measurement is not None:
+                diagnostics.measure(buffer.version, measurement)
+            if previews and not last_tick:
+                diagnostics.preview(buffer.version, evaluate, buffer.current)
+    if diagnostics is not None:
+        diagnostics.finish()
+        if previews:
+            diagnostics.report_evaluation(buffer.version, evaluate, buffer.current)
     if save_final is not None:
         save_final(buffer.version, buffer.current)

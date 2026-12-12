@@ -2,6 +2,7 @@
 
 import json
 import logging
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from itertools import cycle, islice
@@ -12,12 +13,13 @@ from flwr.serverapp import Grid, ServerApp
 
 from ..adapters import Adapter
 from ..backends import get_backend
-from ..baselines import FIXED_RANK_METHODS
+from ..aggregation import FIXED_RANK_METHODS
 from ..checkpoint import TEXT_MODELS, ModelConfig, save_checkpoint
+from ..influence import BackgroundDiagnostics
 from ..flower_live import LiveSettings, run_live
 from ..flower_records import read_training_result, train_message
 from ..profiles import configure_devices, device_profiles
-from ..simulation import Job, RunConfig, TrainingResult, simulate
+from ..simulation import DemoRunConfig, Job, RunConfig, TrainingResult, simulate
 from ..telemetry import file_sink
 
 
@@ -30,6 +32,7 @@ def main(grid: Grid, context: Context) -> None:
     options = context.run_config
     emit = file_sink(str(options.get("telemetry-path", "")))
     model = str(options["model"])
+    demo = model == "tinystories" and bool(options["dataset-dir"]) and bool(options.get("tinystories-demo", False))
     precision_profile = str(options.get("precision-profile", "fp32"))
     if model == "fixture" and precision_profile != "fp32":
         raise ValueError("precision-profile requires language-model training")
@@ -37,7 +40,8 @@ def main(grid: Grid, context: Context) -> None:
     transport = str(options["transport-mode"])
     if transport not in ("trace", "live"):
         raise ValueError("transport-mode must be trace or live")
-    config = RunConfig(
+    config_type = DemoRunConfig if demo else RunConfig
+    config = config_type(
         seed=int(options["seed"]),
         ticks=int(options["ticks"]),
         method=method,
@@ -58,6 +62,7 @@ def main(grid: Grid, context: Context) -> None:
         max_length=int(options["max-length"]),
         eval_max_examples=int(options["eval-max-examples"]),
         learning_rate=float(options["learning-rate"]),
+        tinystories_demo=demo,
     )
     nodes = sorted(grid.get_node_ids())
     counts = backend.counts
@@ -128,26 +133,28 @@ def main(grid: Grid, context: Context) -> None:
             ), adapter)
 
     checkpoint = save_final if checkpoint_path and model in TEXT_MODELS else None
-    if transport == "live":
-        settings = LiveSettings(
-            reply_timeout=float(options["live-reply-timeout"]),
-            buffer_wait=float(options["live-buffer-wait"]),
-            reply_delay=float(options["live-reply-delay"]),
-        )
-        rows = run_live(
-            grid, config, settings, roster, initial, backend.evaluate, measure=measure, emit=emit,
-            save_final=checkpoint,
-        )
-    else:
-        rows = simulate(
-            config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure,
-            record_policy=emit is not None, emit=emit, save_final=checkpoint,
-        )
     version = 0
-    for row in rows:
-        print(json.dumps(row, sort_keys=True), flush=True)
-        if emit is not None:
-            emit({"event": "initial" if row.get("tick") == -1 else "tick", **row})
-            version = row.get("version", version)
+    background = BackgroundDiagnostics(emit, (p.client_id for p in profiles)) if demo and emit is not None else nullcontext()
+    with background as diagnostics:
+        if transport == "live":
+            settings = LiveSettings(
+                reply_timeout=float(options["live-reply-timeout"]),
+                buffer_wait=float(options["live-buffer-wait"]),
+                reply_delay=float(options["live-reply-delay"]),
+            )
+            rows = run_live(
+                grid, config, settings, roster, initial, backend.evaluate, measure=measure, emit=emit,
+                save_final=checkpoint, diagnostics=diagnostics,
+            )
+        else:
+            rows = simulate(
+                config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure,
+                record_policy=emit is not None, emit=emit, save_final=checkpoint, diagnostics=diagnostics,
+            )
+        for row in rows:
+            print(json.dumps(row, sort_keys=True), flush=True)
+            if emit is not None:
+                emit({"event": "initial" if row.get("tick") == -1 else "tick", **row})
+                version = row.get("version", version)
     if emit is not None and transport == "trace":
         emit({"event": "final", "version": version})

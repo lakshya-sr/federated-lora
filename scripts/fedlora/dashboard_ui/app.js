@@ -46,7 +46,7 @@ function freshData(settings) {
       precision: precision(settings, client_id), examples: null, attempt: -1,
       progress: 0, status: "Ready", tone: "neutral", upload: null, uploadedAttempt: -1, perplexity: null,
     })),
-    buffer: new Map(), points: new Map(), feed: [], version: null, merging: null,
+    buffer: new Map(), points: new Map(), feed: [], version: null, metricVersion: -1, merging: null,
     commit: null, attempts: 0, failures: 0, bytes: 0, entries: 0,
   };
 }
@@ -146,15 +146,25 @@ function receive(event) {
     data.version = version;
     recordActivity(event, "Base adapter evaluated", "Global version 0", "", "◇");
   }
+  if (event.event === "influence" && data.commit?.version === version) {
+    Object.assign(data.commit, {
+      influence_gini: event.influence_gini,
+      leave_one_out_influence: event.leave_one_out_influence,
+      cumulative_influence: event.cumulative_influence,
+    });
+  }
   if (event.event === "final") {
     data.version = version;
     recordActivity(event, "Training completed", `Final global version v${version}`, "good", "✓");
   }
   if (event[chosenMetric] !== undefined) {
     data.points.set(version, event[chosenMetric]);
-    for (const profile of data.devices) {
-      const perplexity = event[`client_${profile.client_id}_perplexity`];
-      if (Number.isFinite(perplexity)) profile.perplexity = perplexity;
+    if (version >= data.metricVersion) {
+      data.metricVersion = version;
+      for (const profile of data.devices) {
+        const perplexity = event[`client_${profile.client_id}_perplexity`];
+        if (Number.isFinite(perplexity)) profile.perplexity = perplexity;
+      }
     }
   }
 }

@@ -4,7 +4,7 @@ import numpy as np
 
 from fedlora import fixture
 from fedlora.adapters import Factors, payload_bytes, project
-from fedlora.baselines import stack_flora
+from fedlora.aggregation.flora import stack_flora
 from fedlora.profiles import device_profiles
 from fedlora.simulation import Reply, RunConfig, UpdateBuffer, apply_updates
 

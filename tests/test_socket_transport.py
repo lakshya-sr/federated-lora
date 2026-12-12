@@ -13,9 +13,9 @@ from fedlora import fixture
 from fedlora.dolly import load_dolly, prepare_dolly
 from fedlora.live import LiveSettings, Pending
 from fedlora.simulation import Job, RunConfig
-from fedlora.socket_data import read_local_examples, split_for_devices
-from fedlora.socket_server import Mailbox, TCPServer
-from fedlora.socket_wire import TOKEN_ENV, Packet, RequestError, pack_adapter, read_packet, send_packet, socket_request
+from fedlora.distributed.data import read_local_examples, split_for_devices
+from fedlora.distributed.server import Mailbox, TCPServer
+from fedlora.distributed.protocol import TOKEN_ENV, Packet, RequestError, pack_adapter, read_packet, send_packet, socket_request
 
 
 class SocketTransportTests(unittest.TestCase):

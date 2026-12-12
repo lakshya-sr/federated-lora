@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 from uuid import uuid4
 
-from .baselines import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS
+from .aggregation import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS
 from .demos.classification import console as classification_demo
 from .demos.massive.console import CONSOLE as massive_demo
 from .demos.processes import terminate
@@ -132,6 +132,8 @@ def write_run_config(path: Path, settings: dict, telemetry_path: Path) -> None:
     values.update({key: ",".join(map(str, settings[key])) for key in DEVICE_KEYS})
     values["telemetry-path"] = str(telemetry_path)
     values["checkpoint-path"] = str(path.with_name(CHECKPOINT_NAME))
+    if settings["model"] == "tinystories":
+        values["tinystories-demo"] = True
     path.write_text(
         "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items()),
         encoding="utf-8",

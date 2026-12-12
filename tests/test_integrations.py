@@ -10,11 +10,77 @@ from fedlora.simulation import Job
 
 
 class OptionalIntegrationTests(unittest.TestCase):
+
+    @unittest.skipUnless(
+        all(find_spec(module) for module in ("torch", "transformers", "peft")),
+        "requires the training extra",
+    )
+    def test_tinystories_supervised_projection_matches_reference_loss_and_gradients(self):
+        import torch
+
+        from fedlora.demos.tinystories import TinyStoriesDemo
+        from fedlora.language_model import LanguageModel
+        from fedlora.peft_weights import load_adapter
+
+        reference = LanguageModel("gpt-neo", 17)
+        initial = reference.initial_adapter(2)
+        for factors in initial.values():
+            factors.b.fill(0.01)
+        original, optimized = reference._build(2), reference._build(2)
+        for model in (original, optimized):
+            load_adapter(model, initial)
+        batch = {
+            "input_ids": torch.tensor([[4, 5, 6, 7, 0], [8, 9, 10, 11, 12]]),
+            "attention_mask": torch.tensor([[1, 1, 1, 1, 0], [1, 1, 1, 1, 1]]),
+            "labels": torch.tensor([[-100, -100, 6, 7, -100], [-100, -100, -100, 11, 12]]),
+        }
+        dense_loss = reference._batch_loss(original, batch)
+        selected_loss = TinyStoriesDemo("tinystories", 17)._batch_loss(optimized, batch)
+        torch.testing.assert_close(dense_loss, selected_loss, atol=1e-6, rtol=1e-6)
+        dense_loss.backward()
+        selected_loss.backward()
+        for left, right in zip(original.parameters(), optimized.parameters(), strict=True):
+            if left.requires_grad:
+                torch.testing.assert_close(left.grad, right.grad, atol=1e-6, rtol=1e-5)
+
+    @unittest.skipUnless(
+        all(find_spec(module) for module in ("torch", "transformers", "peft")),
+        "requires the training extra",
+    )
+    def test_tinystories_worker_reloads_dispatched_weights_and_resets_backbone_methods(self):
+        from dataclasses import replace
+
+        from fedlora.demos.tinystories import TinyStoriesDemo
+        from fedlora.language_model import LanguageModel
+        from fedlora.peft_weights import read_adapter
+
+        demo = TinyStoriesDemo("gpt-neo", 17)
+        profile = device_profiles()[-1]
+        initial = demo.initial_adapter(profile.rank)
+        updated = demo.initial_adapter(profile.rank)
+        for factors in updated.values():
+            factors.b.fill(0.01)
+        job = Job(profile, 0, 0, initial)
+        worker = demo._client_model(job)
+        self.assertIs(worker, demo._client_model(replace(job, initial=updated, version=1)))
+        self.assertTrue(all(np.allclose(pair.b, 0.01) for pair in read_adapter(worker).values()))
+        self.assertIs(worker, demo._client_model(job))
+        self.assertTrue(all(not pair.b.any() for pair in read_adapter(worker).values()))
+
+        fixed = demo._client_model(replace(job, method="ffa-lora"))
+        self.assertIsNot(fixed, worker)
+        self.assertTrue(all(not p.requires_grad for name, p in fixed.named_parameters() if ".lora_A." in name))
+        flora = replace(job, method="flora", backbone_delta=updated)
+        plain = LanguageModel("gpt-neo", 17)._client_model(flora)
+        for _ in range(2):
+            candidate = demo._client_model(flora)
+            for left, right in zip(candidate.parameters(), plain.parameters(), strict=True):
+                np.testing.assert_array_equal(left.detach().numpy(), right.detach().numpy())
     @unittest.skipUnless(find_spec("flwr"), "requires Flower")
     def test_flower_record_roundtrip(self):
-        from fedlora.client_app import app as client_app
+        from fedlora.distributed.flower_client import app as client_app
         from fedlora.flower_records import decode_adapter, encode_adapter
-        from fedlora.server_app import app as server_app
+        from fedlora.distributed.flower_server import app as server_app
 
         original = fixture.initial_adapter(0, 4)
         result = decode_adapter(encode_adapter(original))
@@ -148,3 +214,6 @@ class OptionalIntegrationTests(unittest.TestCase):
         self.assertEqual(labels[1][labels[1] != -100].unique().tolist(), [122])
         self.assertTrue((labels[batch["attention_mask"] == 0] == -100).all())
         self.assertEqual(batch["input_ids"].shape, (2, 64))
+        budgeted = list(DollyBatches(data, ByteTokenizer(), 64).budgeted_batches((0, 1), max_tokens=64, max_examples=8))
+        self.assertEqual(len(budgeted), 2)
+        self.assertEqual(sum(int(item["labels"][:, 1:].ne(-100).sum()) for item in budgeted), int(labels[:, 1:].ne(-100).sum()))

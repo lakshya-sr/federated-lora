@@ -162,9 +162,9 @@ def run(args: argparse.Namespace) -> None:
         seed = options["seed"]
         if data is None:
             return get_backend(options["model"], seed)
-        from ..language_model import LanguageModel
+        from ..demos.tinystories import TinyStoriesDemo
 
-        trainer = LanguageModel(
+        trainer = TinyStoriesDemo(
             options["model"], seed, data, options["max_length"], learning_rate=options["learning_rate"],
         )
         return Backend(

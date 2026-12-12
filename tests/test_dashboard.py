@@ -92,6 +92,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(overrides["device-steps"], "3,2,5,1,2")
             self.assertEqual(overrides["telemetry-path"], str(stream))
             self.assertNotIn("workers", overrides)
+            self.assertNotIn("tinystories-demo", overrides)
 
         with self.assertRaisesRegex(ValueError, "Live arrivals require"):
             validate_settings({"transport-mode": "live", "method": "fedit"}, root)
@@ -111,6 +112,9 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(settings["model"], "tinystories")
             self.assertEqual(settings["dataset-dir"], str(split))
             self.assertEqual(settings["max-length"], 128)
+            config = root / "run.toml"
+            write_run_config(config, settings, root / "events.jsonl")
+            self.assertTrue(tomllib.loads(config.read_text())["tinystories-demo"])
 
     def test_worker_progress_is_reported_without_changing_the_adapter(self):
         profile = device_profiles()[0]

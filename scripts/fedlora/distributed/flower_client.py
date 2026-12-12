@@ -41,6 +41,7 @@ def train(message: Message, context: Context) -> Message:
         max_length=int(options["max-length"]),
         eval_max_examples=int(options["eval-max-examples"]),
         learning_rate=float(options["learning-rate"]),
+        tinystories_demo=bool(options.get("tinystories-demo", False)),
     )
     method = str(config.get("method", "compact"))
     records = message.content.array_records

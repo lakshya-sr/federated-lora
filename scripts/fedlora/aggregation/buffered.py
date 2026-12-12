@@ -37,6 +37,7 @@ def aggregate_deltas(update: Merge, *, compact: bool) -> Adapter:
             stack([(1.0, factors)] + [(weight, delta[name]) for weight, delta in weighted_deltas]),
             config.global_rank,
             compact=compact,
+            dense_when_full_core=config.dense_when_full_core,
         )
         for name, factors in current.items()
     }
