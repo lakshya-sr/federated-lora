@@ -4,11 +4,16 @@ These items are independent starting points for future conversations. Pick one b
 
 | ID | Task | Starting status |
 | --- | --- | --- |
+| `CLIENT-01` | Fine-tune pretrained TinyStories LLaMA on lightweight clients | Verified locally, footprint target open |
 | `DEVICE-01` | Verify TinyStories on physical devices | Pending access to an ARM64 Android phone and a second host |
 | `RELEASE-01` | Package and smoke-test the optimized client | Ready for a local build. Hosted builds need a configured remote and workflow run |
 | `PERF-01` | Profile and reduce cold-start latency | Verified locally on TCP and Flower |
 | `FED-01` | Compare synchronous and buffered compact SVD under identical workloads | Ready |
 | `EVAL-01` | Extend the dropout sweep to complete holdouts | Ready after choosing a runtime budget |
+
+## CLIENT-01 · NumPy LoRA and GGUF inference
+
+The pretrained `stories-llama` profile uses frozen base weights, FP32 NumPy LoRA training, and llama.cpp inference. Verified with two TCP clients, a real five-node Flower run, adapter reloads, and a clean TCP client import audit. The approximately 24 MB installed dependency target and 1B+ model scaling remain open. [Setup](scripts/fedlora/demos/README.md#pretrained-tinystories-llama-on-lightweight-clients) · [Verification report](outputs/numpy-client/README.md)
 
 ## DEVICE-01 · Physical multi-device run
 
