@@ -6,7 +6,7 @@ These items are independent starting points for future conversations. Pick one b
 | --- | --- | --- |
 | `DEVICE-01` | Verify TinyStories on physical devices | Pending access to an ARM64 Android phone and a second host |
 | `RELEASE-01` | Package and smoke-test the optimized client | Ready for a local build. Hosted builds need a configured remote and workflow run |
-| `PERF-01` | Profile and reduce cold-start latency | Ready |
+| `PERF-01` | Profile and reduce cold-start latency | Verified locally on TCP and Flower |
 | `FED-01` | Compare synchronous and buffered compact SVD under identical workloads | Ready |
 | `EVAL-01` | Extend the dropout sweep to complete holdouts | Ready after choosing a runtime budget |
 
@@ -21,6 +21,8 @@ Build the CPU client from the optimized source, then run the existing packaging 
 ## PERF-01 · Cold startup
 
 The prior loopback trace spent 27.3 s from roster completion to initial metrics, which included model-stack import, first model construction, and initial evaluation. Measure those phases separately in the optimized TCP and Flower demo paths. Use time to first accepted update and peak RSS to judge any change. Keep warm-job speed and validation quality in the comparison. Adapt progress polling or buffer settings only if the target-device trace shows that they materially contribute. [Stage profile](outputs/performance-profile/stage-timings.json), [Optimized trace](outputs/tinystories-performance/tcp-timeline.json)
+
+Version-0 validation now runs during finalization for both optimized TinyStories demos. On the x86-64 CPU, median launch to first commit went from 24.2 s to 23.1 s in TCP and from 61.8 s to 51.1 s in Flower trace. Accepted updates, validation metrics, and checkpoints matched in the paired runs. The report includes the phase timings, warm-job latency, peak RSS, and final evaluation latency. [Cold-start benchmark](outputs/cold-start/README.md)
 
 ## FED-01 · Scheduling versus aggregation
 
