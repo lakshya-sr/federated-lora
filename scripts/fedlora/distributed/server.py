@@ -481,8 +481,8 @@ def main() -> None:
     if args.checkpoint and args.model != "tinystories":
         parser.error("--checkpoint requires --model tinystories, use --llama-adapters for stories-llama")
     llama_paths = (args.llama_source, args.llama_bundle, args.llama_adapters, args.llama_cpp)
-    if args.model == LLAMA_MODEL and not all(llama_paths):
-        parser.error("stories-llama requires --llama-source, --llama-bundle, --llama-adapters, and --llama-cpp")
+    if args.model == LLAMA_MODEL and not all(llama_paths[:3]):
+        parser.error("stories-llama requires --llama-source, --llama-bundle, and --llama-adapters")
     if args.model != LLAMA_MODEL and any(llama_paths):
         parser.error("LLaMA artifact paths require --model stories-llama")
     if not 16 <= args.max_length <= 2048 or not isfinite(args.learning_rate) or args.learning_rate <= 0 or args.eval_max_examples < 0:

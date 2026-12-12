@@ -63,10 +63,14 @@ def main(grid: Grid, context: Context) -> None:
         if llama:
             from ..demos.llama.export import open_publisher
 
-            keys = ("llama-source", "llama-bundle", "llama-adapters", "llama-cpp")
+            keys = ("llama-source", "llama-bundle", "llama-adapters")
             if not all(options.get(key) for key in keys):
-                raise ValueError("stories-llama requires llama-source, llama-bundle, llama-adapters and llama-cpp")
-            publisher = stack.enter_context(open_publisher(*(Path(str(options[key])) for key in keys)))
+                raise ValueError("stories-llama requires llama-source, llama-bundle and llama-adapters")
+            converter = str(options.get("llama-cpp") or "")
+            source, bundle, output = (Path(str(options[key])) for key in keys)
+            publisher = stack.enter_context(
+                open_publisher(source, bundle, output, Path(converter) if converter else None)
+            )
             save_commit = publisher.submit
         _run(grid, options, model, demo, precision_profile, transport, config, emit, save_commit)
 

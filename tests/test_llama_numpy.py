@@ -12,52 +12,65 @@ import numpy as np
 from fedlora.adapters import Factors
 
 
-@unittest.skipUnless(find_spec("safetensors"), "requires safetensors")
+@unittest.skipUnless(find_spec("gguf"), "requires gguf")
 class LlamaPublisherTests(unittest.TestCase):
     def setUp(self):
         from fedlora.demos.llama.export import AdapterPublisher
+        from fedlora.demos.llama.model import PREFIX
 
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.output = directory / "published"
         (directory / "base.json").write_text('{"weights_sha256": "base"}', encoding="utf-8")
-        (directory / "convert_lora_to_gguf.py").write_text(
-            """import json
-import os
-import sys
-from pathlib import Path
+        config = {
+            "model_type": "llama", "hidden_act": "silu", "hidden_size": 16, "num_hidden_layers": 1,
+            "num_attention_heads": 2, "num_key_value_heads": 1, "intermediate_size": 32,
+            "vocab_size": 20, "max_position_embeddings": 32, "rms_norm_eps": 1e-5, "eos_token_id": 2,
+        }
+        (directory / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        self.publisher = AdapterPublisher(directory, self.output)
+        prefix = f"{PREFIX}model.layers.0.self_attn."
+        self.q_name, self.v_name = f"{prefix}q_proj", f"{prefix}v_proj"
+        self.a = np.arange(32, dtype=np.float32).reshape(2, 16)
+        self.q_b = np.arange(32, dtype=np.float32).reshape(16, 2)
+        self.v_b = np.arange(16, dtype=np.float32).reshape(8, 2)
+        self.adapter = {self.q_name: Factors(self.a, self.q_b), self.v_name: Factors(self.a, self.v_b)}
 
-if __name__ == "__main__":
-    adapter = Path(sys.argv[1])
-    config = json.loads((adapter / "adapter_config.json").read_text())
-    Path(sys.argv[-1]).write_text(str(os.getpid()))
-    print("converter wrote output")
-    sys.exit(3 if config["r"] == 3 else 0)
-""",
-            encoding="utf-8",
-        )
-        self.publisher = AdapterPublisher(directory, directory, self.output, directory)
+    def test_publishes_fp32_qv_for_grouped_query_attention(self):
+        import gguf
 
-    def adapter(self, rank):
-        return {"q_proj": Factors(np.ones((rank, 4), dtype=np.float32),
-                                  np.ones((4, rank), dtype=np.float32))}
-
-    def test_converts_multiple_versions_in_one_process(self):
         with self.publisher as publisher:
-            publisher.submit(1, self.adapter(2))
-            publisher.submit(2, self.adapter(2))
+            publisher.submit(1, self.adapter)
+            publisher.submit(2, self.adapter)
         for version in (1, 2):
             directory = self.output / f"version-{version}"
-            self.assertEqual((directory / "global_lora.gguf").read_text(), str(publisher.worker.pid))
-            self.assertTrue((directory / "global_lora.npz").is_file())
+            reader = gguf.GGUFReader(directory / "global_lora.gguf")
+            fields = {name: field.contents() for name, field in reader.fields.items()}
+            self.assertEqual(fields["general.architecture"], "llama")
+            self.assertEqual(fields["general.type"], "adapter")
+            self.assertEqual(fields["adapter.type"], "lora")
+            self.assertEqual(fields["adapter.lora.alpha"], 2.0)
+            q_rows = [0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15]
+            expected = {
+                "blk.0.attn_q.weight.lora_a": self.a,
+                "blk.0.attn_q.weight.lora_b": self.q_b[q_rows],
+                "blk.0.attn_v.weight.lora_a": self.a,
+                "blk.0.attn_v.weight.lora_b": self.v_b,
+            }
+            self.assertEqual({tensor.name for tensor in reader.tensors}, set(expected))
+            for tensor in reader.tensors:
+                self.assertEqual(tensor.tensor_type, gguf.GGMLQuantizationType.F32)
+                np.testing.assert_array_equal(tensor.data, expected[tensor.name])
+            with np.load(directory / "global_lora.npz", allow_pickle=False) as raw:
+                np.testing.assert_array_equal(raw[f"{self.q_name}.lora_B.weight"], self.q_b)
         self.assertEqual(json.loads((self.output / "latest.json").read_text())["version"], 2)
-        self.assertEqual(publisher.worker.returncode, 0)
 
     def test_failed_conversion_preserves_last_complete_version(self):
-        with self.assertRaisesRegex(RuntimeError, "worker exited during conversion"):
+        invalid = self.adapter | {self.v_name: Factors(self.a, self.q_b)}
+        with self.assertRaisesRegex(ValueError, "incompatible LoRA factor shapes"):
             with self.publisher as publisher:
-                publisher.submit(1, self.adapter(2))
-                publisher.submit(2, self.adapter(3))
-                publisher.submit(3, self.adapter(2))
+                publisher.submit(1, self.adapter)
+                publisher.submit(2, invalid)
+                publisher.submit(3, self.adapter)
         self.assertEqual({path.name for path in self.output.iterdir()}, {"version-1", "latest.json"})
         self.assertEqual(json.loads((self.output / "latest.json").read_text())["version"], 1)
 
