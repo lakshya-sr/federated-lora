@@ -2,7 +2,7 @@
 
 import json
 import logging
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from itertools import cycle, islice
@@ -16,6 +16,7 @@ from ..adapters import Adapter
 from ..backends import get_backend
 from ..aggregation import FIXED_RANK_METHODS
 from ..checkpoint import TEXT_MODELS, ModelConfig, save_checkpoint
+from ..demos.llama import MODEL as LLAMA_MODEL
 from ..influence import BackgroundDiagnostics
 from ..flower_live import LiveSettings, run_live
 from ..flower_records import read_training_result, train_message
@@ -33,10 +34,11 @@ def main(grid: Grid, context: Context) -> None:
     options = context.run_config
     emit = file_sink(str(options.get("telemetry-path", "")))
     model = str(options["model"])
-    demo = model == "tinystories" and bool(options["dataset-dir"]) and bool(options.get("tinystories-demo", False))
+    llama = model == LLAMA_MODEL
+    demo = llama or (model == "tinystories" and bool(options["dataset-dir"]) and bool(options.get("tinystories-demo", False)))
     precision_profile = str(options.get("precision-profile", "fp32"))
-    if model == "fixture" and precision_profile != "fp32":
-        raise ValueError("precision-profile requires language-model training")
+    if model in ("fixture", LLAMA_MODEL) and precision_profile != "fp32":
+        raise ValueError(f"{model} requires the fp32 precision profile")
     method = str(options["method"])
     transport = str(options["transport-mode"])
     if transport not in ("trace", "live"):
@@ -56,6 +58,21 @@ def main(grid: Grid, context: Context) -> None:
         clip_norm=float(options["clip-norm"]),
         staleness_power=float(options["staleness-power"]),
     )
+    with ExitStack() as stack:
+        save_commit = None
+        if llama:
+            from ..demos.llama.export import open_publisher
+
+            keys = ("llama-source", "llama-bundle", "llama-adapters", "llama-cpp")
+            if not all(options.get(key) for key in keys):
+                raise ValueError("stories-llama requires llama-source, llama-bundle, llama-adapters and llama-cpp")
+            publisher = stack.enter_context(open_publisher(*(Path(str(options[key])) for key in keys)))
+            save_commit = publisher.submit
+        _run(grid, options, model, demo, precision_profile, transport, config, emit, save_commit)
+
+
+def _run(grid, options, model, demo, precision_profile, transport, config, emit, save_commit):
+    method = config.method
     backend = get_backend(
         model,
         config.seed,
@@ -65,6 +82,7 @@ def main(grid: Grid, context: Context) -> None:
         learning_rate=float(options["learning-rate"]),
         tinystories_demo=demo,
         profile_role="flower-server",
+        llama_bundle=str(options.get("llama-bundle", "")),
     )
     nodes = sorted(grid.get_node_ids())
     counts = backend.counts
@@ -153,12 +171,13 @@ def main(grid: Grid, context: Context) -> None:
             )
             rows = run_live(
                 grid, config, settings, roster, initial, backend.evaluate, measure=measure, emit=emit,
-                save_final=checkpoint, diagnostics=diagnostics,
+                save_final=checkpoint, save_commit=save_commit, diagnostics=diagnostics,
             )
         else:
             rows = simulate(
                 config, initial, train_batch, backend.evaluate, profiles=profiles, measure=measure,
-                record_policy=emit is not None, emit=emit, save_final=checkpoint, diagnostics=diagnostics,
+                record_policy=emit is not None, emit=emit, save_final=checkpoint,
+                save_commit=save_commit, diagnostics=diagnostics,
             )
         for row in rows:
             print_row(row)

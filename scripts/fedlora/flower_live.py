@@ -25,6 +25,7 @@ def run_live(
     measure: bool = False,
     emit: EventSink | None = None,
     save_final: SaveFinal | None = None,
+    save_commit: SaveFinal | None = None,
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
     diagnostics: BackgroundDiagnostics | None = None,
@@ -55,6 +56,6 @@ def run_live(
 
     yield from run_buffered(
         config, settings, nodes, initial, evaluate, dispatch=dispatch, collect=collect,
-        measure=measure, emit=emit, save_final=save_final, clock=clock, pause=pause,
+        measure=measure, emit=emit, save_final=save_final, save_commit=save_commit, clock=clock, pause=pause,
         diagnostics=diagnostics,
     )

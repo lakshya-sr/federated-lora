@@ -43,6 +43,7 @@ def train(message: Message, context: Context) -> Message:
         learning_rate=float(options["learning-rate"]),
         tinystories_demo=bool(options.get("tinystories-demo", False)),
         profile_role="flower-client",
+        llama_bundle=str(options.get("llama-bundle", "")),
     )
     method = str(config.get("method", "compact"))
     records = message.content.array_records

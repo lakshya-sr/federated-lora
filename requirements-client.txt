@@ -1,0 +1,4 @@
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+numpy
+tokenizers
+llama-cpp-python==0.3.19

@@ -20,6 +20,7 @@ from ..adapters import Adapter, a_digest
 from ..backends import Backend, get_backend
 from ..aggregation import FEDERATED_METHODS, FIXED_RANK_METHODS, METHODS
 from ..checkpoint import ModelConfig, save_checkpoint
+from ..demos.llama import MODEL as LLAMA_MODEL
 from ..influence import BackgroundDiagnostics
 from ..live import Arrival, LiveSettings, Pending, run_buffered
 from ..profiles import CLIENT_PRECISIONS, Profile
@@ -34,7 +35,7 @@ from .protocol import (
 IDENTITY = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
 SESSION = re.compile(r"[a-f0-9]{32}")
 RANKS = (2, 4, 8, 16)
-SOCKET_MODELS = ("fixture", "gpt-neo", "tinystories")
+SOCKET_MODELS = ("fixture", "gpt-neo", "tinystories", LLAMA_MODEL)
 
 
 @dataclass
@@ -316,7 +317,7 @@ class Network:
 def serve(
     network: Network, config: RunConfig, settings: LiveSettings, *,
     client_options: dict, load_backend: Callable[[], Backend], emit: EventSink,
-    save_final: SaveFinal | None = None, measure: bool = False, token: str = "",
+    save_final: SaveFinal | None = None, save_commit: SaveFinal | None = None, measure: bool = False, token: str = "",
     requires_local_data: bool = False, supported_precisions: tuple[str, ...] = CLIENT_PRECISIONS,
     evaluate_on_commit: bool = False, defer_diagnostics: bool = False,
 ) -> None:
@@ -344,13 +345,14 @@ def serve(
                 if config.synchronous:
                     rows = simulate(
                         config, initial, mailbox.train_round, evaluate, profiles=tuple(profiles.values()),
-                        emit=emit, measure=measure, save_final=save_final, checkpoint_each_tick=evaluate_on_commit,
+                        emit=emit, measure=measure, save_final=save_final, save_commit=save_commit,
+                        checkpoint_each_tick=evaluate_on_commit,
                         diagnostics=diagnostics,
                     )
                 else:
                     rows = run_buffered(
                         config, settings, profiles, initial, evaluate, dispatch=mailbox.dispatch,
-                        collect=mailbox.collect, measure=measure, emit=emit, save_final=save_final,
+                        collect=mailbox.collect, measure=measure, emit=emit, save_final=save_final, save_commit=save_commit,
                         evaluate_on_commit=evaluate_on_commit, diagnostics=diagnostics,
                     )
                 for row in rows:
@@ -370,7 +372,8 @@ def serve(
 
 
 def run(args: argparse.Namespace) -> None:
-    tinystories = args.model == "tinystories"
+    llama = args.model == LLAMA_MODEL
+    tinystories = args.model == "tinystories" or llama
     config_type = DemoRunConfig if tinystories else RunConfig
     config = config_type(
         seed=args.seed, ticks=args.ticks, method=args.method, outages="none", dropout_rate=0,
@@ -395,6 +398,13 @@ def run(args: argparse.Namespace) -> None:
     options = {"model": args.model, "seed": args.seed, "max_length": args.max_length, "learning_rate": args.learning_rate}
 
     def load_backend() -> Backend:
+        if llama:
+            from ..demos.llama.backend import LlamaTrainer
+
+            return LlamaTrainer(
+                args.llama_bundle, args.seed, read_local_examples(args.validation_file, validation=True),
+                args.max_length, args.eval_max_examples, args.learning_rate,
+            ).backend()
         if args.model != "tinystories":
             return get_backend(args.model, args.seed)
         with startup_stage("tcp-server", "model-import"):
@@ -414,15 +424,25 @@ def run(args: argparse.Namespace) -> None:
             ), adapter)
             emit({"event": "checkpoint", "version": version, "path": str(args.checkpoint)})
 
-    serve(
-        Network((args.listen, args.port), args.min_clients, args.max_clients, args.join_timeout,
-                args.join_window, args.shutdown_grace),
-        config, settings, client_options=options, load_backend=load_backend, emit=emit,
-        save_final=save_final if args.checkpoint else None, measure=args.measure,
-        token=os.environ.get(TOKEN_ENV, ""), requires_local_data=args.model == "tinystories",
-        supported_precisions=("fp32",) if args.model == "fixture" else CLIENT_PRECISIONS,
-        defer_diagnostics=tinystories,
-    )
+    publisher = nullcontext()
+    if llama:
+        from ..demos.llama.export import open_publisher
+
+        publisher = open_publisher(args.llama_source, args.llama_bundle, args.llama_adapters, args.llama_cpp)
+        options["base_sha256"] = publisher.base
+
+    with publisher as artifacts:
+        serve(
+            Network((args.listen, args.port), args.min_clients, args.max_clients, args.join_timeout,
+                    args.join_window, args.shutdown_grace),
+            config, settings, client_options=options, load_backend=load_backend, emit=emit,
+            save_final=save_final if args.checkpoint else None,
+            save_commit=artifacts.submit if artifacts is not None else None, measure=args.measure,
+            token=os.environ.get(TOKEN_ENV, ""), requires_local_data=tinystories,
+            supported_precisions=("fp32",) if llama or args.model == "fixture" else CLIENT_PRECISIONS,
+            defer_diagnostics=tinystories,
+        )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -436,6 +456,10 @@ def main() -> None:
     parser.add_argument("--shutdown-grace", type=float, default=2)
     parser.add_argument("--model", choices=SOCKET_MODELS, default="fixture")
     parser.add_argument("--validation-file", type=Path)
+    parser.add_argument("--llama-source", type=Path)
+    parser.add_argument("--llama-bundle", type=Path)
+    parser.add_argument("--llama-adapters", type=Path)
+    parser.add_argument("--llama-cpp", type=Path)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--events", type=Path, help="append JSON lines to this file as well as stdout")
     parser.add_argument("--seed", type=int, default=17)
@@ -452,8 +476,15 @@ def main() -> None:
     parser.add_argument("--staleness-power", type=float, default=1)
     parser.add_argument("--measure", action="store_true")
     args = parser.parse_args()
-    if (args.model == "tinystories") != (args.validation_file is not None) or args.checkpoint and args.model != "tinystories":
-        parser.error("--model tinystories requires --validation-file and supports --checkpoint")
+    if (args.model in ("tinystories", LLAMA_MODEL)) != (args.validation_file is not None):
+        parser.error("tinystories and stories-llama require --validation-file")
+    if args.checkpoint and args.model != "tinystories":
+        parser.error("--checkpoint requires --model tinystories, use --llama-adapters for stories-llama")
+    llama_paths = (args.llama_source, args.llama_bundle, args.llama_adapters, args.llama_cpp)
+    if args.model == LLAMA_MODEL and not all(llama_paths):
+        parser.error("stories-llama requires --llama-source, --llama-bundle, --llama-adapters, and --llama-cpp")
+    if args.model != LLAMA_MODEL and any(llama_paths):
+        parser.error("LLaMA artifact paths require --model stories-llama")
     if not 16 <= args.max_length <= 2048 or not isfinite(args.learning_rate) or args.learning_rate <= 0 or args.eval_max_examples < 0:
         parser.error("invalid sequence length, learning rate, or evaluation budget")
     try:

@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from ..backends import Backend, get_backend
 from ..profiles import CLIENT_PRECISIONS, Profile
+from ..demos.llama import MODEL as LLAMA_MODEL
 from ..telemetry import startup_stage
 from ..aggregation import METHODS
 from .data import read_local_examples
@@ -162,6 +163,17 @@ def run(args: argparse.Namespace) -> None:
 
     def load_backend(options: dict) -> Backend:
         seed = options["seed"]
+        if options["model"] == LLAMA_MODEL:
+            from ..demos.llama.backend import LlamaTrainer
+
+            if args.llama_bundle is None or data is None:
+                raise ValueError("stories-llama requires --llama-bundle and --train-file")
+            base = json.loads((args.llama_bundle / "base.json").read_text(encoding="utf-8"))
+            if base["weights_sha256"] != options["base_sha256"]:
+                raise ValueError("local LLaMA bundle differs from the server base")
+            return LlamaTrainer(
+                args.llama_bundle, seed, data, options["max_length"], 0, options["learning_rate"],
+            ).backend(local_shard=True)
         if data is None:
             return get_backend(options["model"], seed)
         with startup_stage("tcp-client", "model-import"):
@@ -192,6 +204,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5100)
     parser.add_argument("--id", dest="device_id", default=socket.gethostname())
     parser.add_argument("--session-file", type=Path, help="retain a device session across a client restart")
+    parser.add_argument("--llama-bundle", type=Path, help="local pretrained stories-llama bundle")
     parser.add_argument("--train-file", type=Path, help="local Dolly-format JSONL for TinyStories")
     parser.add_argument("--examples", type=int, default=20, help="number of local examples for synthetic models")
     parser.add_argument("--rank", type=int, choices=(2, 4, 8, 16), default=8)

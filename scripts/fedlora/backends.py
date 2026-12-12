@@ -9,6 +9,7 @@ from pathlib import Path
 from . import fixture
 from .adapters import Adapter
 from .dolly import load_dolly
+from .demos.llama import MODEL as LLAMA_MODEL
 from .profiles import DEFAULT_EXAMPLE_COUNTS
 from .simulation import Evaluate, Job, TrainingResult
 from .telemetry import startup_stage
@@ -35,7 +36,17 @@ def get_backend(
     learning_rate: float = 0.005,
     tinystories_demo: bool = False,
     profile_role: str = "",
+    llama_bundle: str = "",
 ) -> Backend:
+    if name == LLAMA_MODEL:
+        from .demos.llama.backend import LlamaTrainer
+
+        if not dataset_dir or not llama_bundle:
+            raise ValueError("stories-llama requires a prepared Dolly split and a LLaMA bundle")
+        return LlamaTrainer(
+            Path(llama_bundle), seed, load_dolly(Path(dataset_dir).resolve()),
+            max_length, eval_max_examples, learning_rate,
+        ).backend()
     if dataset_dir and name not in ("tinystories", "tinystories-2k"):
         raise ValueError("prepared Dolly splits require a TinyStories model")
     if name == "tinystories-2k" and not dataset_dir:

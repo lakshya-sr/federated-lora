@@ -57,6 +57,7 @@ def run_buffered(
     measure: bool = False,
     emit: EventSink | None = None,
     save_final: SaveFinal | None = None,
+    save_commit: SaveFinal | None = None,
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
     evaluate_on_commit: bool = False,
@@ -123,6 +124,8 @@ def run_buffered(
             defer_influence=diagnostics is not None,
         )
         if accepted:
+            if save_commit is not None:
+                save_commit(buffer.version, buffer.current)
             yield {
                 "event": "commit", "version": buffer.version, "accepted_ages": accepted,
                 "update_policy": policy_log,

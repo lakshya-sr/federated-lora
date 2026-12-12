@@ -218,6 +218,7 @@ def simulate(
     outage_seed: int | None = None,
     emit: EventSink | None = None,
     save_final: SaveFinal | None = None,
+    save_commit: SaveFinal | None = None,
     diagnostics: BackgroundDiagnostics | None = None,
 ) -> Iterator[dict]:
     if profiles is None:
@@ -292,6 +293,8 @@ def simulate(
             defer_influence=diagnostics is not None,
         )
         elapsed = perf_counter() - started if time_aggregation else 0.0
+        if accepted and save_commit is not None:
+            save_commit(buffer.version, buffer.current)
 
         should_evaluate = checkpoint_each_tick or (bool(accepted) if evaluate_on_commit else last_tick)
         metrics = evaluate(buffer.current) if should_evaluate and not previews else {}
