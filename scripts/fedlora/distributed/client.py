@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from ..backends import Backend, get_backend
 from ..profiles import CLIENT_PRECISIONS, Profile
+from ..telemetry import startup_stage
 from ..aggregation import METHODS
 from .data import read_local_examples
 from .protocol import Packet, RequestError, pack_adapter, socket_request, unpack_adapter
@@ -118,7 +119,8 @@ def fit(
                     decode=lambda basis: unpack_adapter(packet.arrays, shared_a=basis),
                     backbone=backbone, shared_digest=fields.get("shared_a"),
                 )
-                result = backend.train(job, progress=progress)
+                with startup_stage("tcp-client", "training"):
+                    result = backend.train(job, progress=progress)
                 job.validate(result.adapter)
             except (ValueError, RuntimeError, OSError, ImportError, KeyError) as error:
                 reply = exchange("client-error", job=key, message=str(error))
@@ -162,10 +164,12 @@ def run(args: argparse.Namespace) -> None:
         seed = options["seed"]
         if data is None:
             return get_backend(options["model"], seed)
-        from ..demos.tinystories import TinyStoriesDemo
+        with startup_stage("tcp-client", "model-import"):
+            from ..demos.tinystories import TinyStoriesDemo
 
         trainer = TinyStoriesDemo(
             options["model"], seed, data, options["max_length"], learning_rate=options["learning_rate"],
+            profile_role="tcp-client",
         )
         return Backend(
             trainer.initial_adapter, partial(trainer.train, training_indices=tuple(range(len(data.rows)))),

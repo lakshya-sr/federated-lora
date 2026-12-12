@@ -24,7 +24,7 @@ from ..influence import BackgroundDiagnostics
 from ..live import Arrival, LiveSettings, Pending, run_buffered
 from ..profiles import CLIENT_PRECISIONS, Profile
 from ..simulation import DemoRunConfig, Job, RunConfig, SaveFinal, TrainingResult, simulate
-from ..telemetry import EventSink
+from ..telemetry import EventSink, startup_stage
 from .data import read_local_examples
 from .protocol import (
     TOKEN_ENV, WIRE_VERSION, Packet, integer, pack_adapter, read_packet, send_packet, unpack_adapter,
@@ -397,11 +397,12 @@ def run(args: argparse.Namespace) -> None:
     def load_backend() -> Backend:
         if args.model != "tinystories":
             return get_backend(args.model, args.seed)
-        from ..demos.tinystories import TinyStoriesDemo
+        with startup_stage("tcp-server", "model-import"):
+            from ..demos.tinystories import TinyStoriesDemo
 
         trainer = TinyStoriesDemo(
             args.model, args.seed, read_local_examples(args.validation_file, validation=True),
-            args.max_length, args.eval_max_examples, args.learning_rate,
+            args.max_length, args.eval_max_examples, args.learning_rate, profile_role="tcp-server",
         )
         return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate)
 

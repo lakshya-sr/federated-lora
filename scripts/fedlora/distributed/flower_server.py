@@ -63,6 +63,7 @@ def main(grid: Grid, context: Context) -> None:
         eval_max_examples=int(options["eval-max-examples"]),
         learning_rate=float(options["learning-rate"]),
         tinystories_demo=demo,
+        profile_role="flower-server",
     )
     nodes = sorted(grid.get_node_ids())
     counts = backend.counts

@@ -11,6 +11,7 @@ from .adapters import Adapter
 from .dolly import load_dolly
 from .profiles import DEFAULT_EXAMPLE_COUNTS
 from .simulation import Evaluate, Job, TrainingResult
+from .telemetry import startup_stage
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ def get_backend(
     eval_max_examples: int = 64,
     learning_rate: float = 0.005,
     tinystories_demo: bool = False,
+    profile_role: str = "",
 ) -> Backend:
     if dataset_dir and name not in ("tinystories", "tinystories-2k"):
         raise ValueError("prepared Dolly splits require a TinyStories model")
@@ -45,18 +47,21 @@ def get_backend(
             partial(fixture.evaluate, seed=seed),
         )
     if name in ("gpt-neo", "tinystories", "tinystories-2k"):
-        from .language_model import LanguageModel
-
         if not 16 <= max_length <= 2048 or eval_max_examples < 0:
             raise ValueError("max length must be 16–2048 and eval max examples must be non-negative")
         if not isfinite(learning_rate) or learning_rate <= 0:
             raise ValueError("learning rate must be positive and finite")
         data = load_dolly(Path(dataset_dir).resolve()) if dataset_dir else None
         if tinystories_demo and name == "tinystories" and data is not None:
-            from .demos.tinystories import TinyStoriesDemo
+            with startup_stage(profile_role, "model-import"):
+                from .demos.tinystories import TinyStoriesDemo
 
-            trainer = TinyStoriesDemo(name, seed, data, max_length, eval_max_examples, learning_rate)
+            trainer = TinyStoriesDemo(
+                name, seed, data, max_length, eval_max_examples, learning_rate, profile_role=profile_role,
+            )
         else:
+            from .language_model import LanguageModel
+
             trainer = LanguageModel(name, seed, data, max_length, eval_max_examples, learning_rate)
         if data is None:
             return Backend(trainer.initial_adapter, trainer.train, trainer.evaluate)

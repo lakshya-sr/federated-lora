@@ -1,5 +1,6 @@
 """Full TinyStories training and evaluation for interactive demos."""
 
+from dataclasses import dataclass
 from functools import cached_property
 
 import torch
@@ -9,9 +10,17 @@ from ..adapters import Adapter, project
 from ..language_model import LanguageModel
 from ..peft_weights import load_adapter, read_adapter
 from ..simulation import Job
+from ..telemetry import startup_stage
 
 
+@dataclass(frozen=True)
 class TinyStoriesDemo(LanguageModel):
+    profile_role: str = ""
+
+    def _build(self, rank: int) -> torch.nn.Module:
+        with startup_stage(self.profile_role, "model-build"):
+            return super()._build(rank)
+
     @cached_property
     def _models(self) -> dict[str, tuple[tuple, torch.nn.Module]]:
         return {}
@@ -65,5 +74,6 @@ class TinyStoriesDemo(LanguageModel):
     def evaluate(self, adapter: Adapter, *, full_holdout: bool = False) -> dict[str, float | int]:
         rank = next(iter(adapter.values())).rank
         model = self._evaluation_model(rank)
-        load_adapter(model, adapter)
-        return self._evaluate_model(model, full_holdout=full_holdout)
+        with startup_stage(self.profile_role, "evaluation"):
+            load_adapter(model, adapter)
+            return self._evaluate_model(model, full_holdout=full_holdout)

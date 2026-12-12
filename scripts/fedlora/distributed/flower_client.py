@@ -10,7 +10,7 @@ from ..aggregation import METHODS
 from ..flower_records import decode_adapter, encode_adapter
 from ..profiles import Profile
 from .training import local_job
-from ..telemetry import file_sink
+from ..telemetry import file_sink, startup_stage
 
 
 app = ClientApp()
@@ -42,6 +42,7 @@ def train(message: Message, context: Context) -> Message:
         eval_max_examples=int(options["eval-max-examples"]),
         learning_rate=float(options["learning-rate"]),
         tinystories_demo=bool(options.get("tinystories-demo", False)),
+        profile_role="flower-client",
     )
     method = str(config.get("method", "compact"))
     records = message.content.array_records
@@ -56,7 +57,8 @@ def train(message: Message, context: Context) -> Message:
         if emit is not None:
             emit({"event": "client-step", **identity, "step": step, "steps": profile.steps})
 
-    result = backend.train(job, progress=progress if emit is not None else None)
+    with startup_stage("flower-client", "training"):
+        result = backend.train(job, progress=progress if emit is not None else None)
     job.validate(result.adapter)
     reply_delay = float(config.get("reply-delay", 0.0))
     if reply_delay:
