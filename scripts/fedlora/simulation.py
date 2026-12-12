@@ -21,6 +21,7 @@ from .telemetry import EventSink
 @dataclass(frozen=True)
 class RunConfig:
     dense_when_full_core: ClassVar[bool] = False
+    defer_initial_validation: ClassVar[bool] = False
     seed: int = 17
     ticks: int = 8
     method: str = "compact"
@@ -59,6 +60,8 @@ class RunConfig:
 
 class DemoRunConfig(RunConfig):
     dense_when_full_core = True
+    # Evaluate the original adapter during finalization, outside client startup.
+    defer_initial_validation = True
 
 
 @dataclass(frozen=True)
@@ -227,7 +230,9 @@ def simulate(
     influence = {profile.client_id: 0.0 for profile in profiles}
     report_storage = measure or any(profile.precision != "fp32" for profile in profiles)
     previews = diagnostics is not None and evaluate_on_commit and not checkpoint_each_tick and evaluate_full is None
-    yield {"tick": -1, "version": buffer.version, **precision_metadata(profiles), **evaluate(initial)}
+    defer_initial = config.defer_initial_validation and diagnostics is not None
+    initial_metrics = {"validation_pending": True} if defer_initial else evaluate(initial)
+    yield {"tick": -1, "version": buffer.version, **precision_metadata(profiles), **initial_metrics}
 
     for tick in range(config.ticks + max_delay):
         jobs = {}
@@ -326,6 +331,8 @@ def simulate(
                 diagnostics.preview(buffer.version, evaluate, buffer.current)
     if diagnostics is not None:
         diagnostics.finish()
+        if defer_initial:
+            diagnostics.report_evaluation(0, evaluate, initial)
         if previews:
             diagnostics.report_evaluation(buffer.version, evaluate, buffer.current)
     if save_final is not None:

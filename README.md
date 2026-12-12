@@ -91,9 +91,16 @@ and live-arrival mode evaluates the beginning and end of the run.
 
 The full TinyStories demo applies the vocabulary projection only at supervised
 positions during Dolly training and evaluation. A worker reuses its loaded
-model across matching jobs and creates a fresh optimizer for each job. Trace
-previews report the adapter version they evaluated, and the run evaluates the
-final adapter after any preview finishes.
+model across matching jobs and creates a fresh optimizer for each job. The
+TinyStories TCP and Flower demos dispatch version 0 as soon as the adapter
+is ready. During finalization they publish its metrics in a version-0
+`validation` event. Trace previews report the adapter version they
+evaluated, and the run evaluates the final adapter after any preview finishes.
+
+To profile startup on Linux, create an empty JSONL file and set
+`FEDLORA_STARTUP_PROFILE` to its absolute path before launching the server
+and clients or the Flower runtime. Each process appends its model import,
+model build, training, or evaluation timings and its peak RSS at those points.
 
 The console hosts one run at a time and starts its own local SuperLink.
 The overview shows actual optimizer steps and upload activity. **Inspect merge**

@@ -7,6 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from itertools import cycle, islice
 from collections.abc import Sequence
+from threading import Lock
 
 from flwr.app import Context
 from flwr.serverapp import Grid, ServerApp
@@ -133,9 +134,16 @@ def main(grid: Grid, context: Context) -> None:
                 method, version, dolly=bool(options["dataset-dir"]),
             ), adapter)
 
+    output_lock = Lock()
+
+    def print_row(row: dict) -> None:
+        line = json.dumps(row, sort_keys=True)
+        with output_lock:
+            print(line, flush=True)
+
     checkpoint = save_final if checkpoint_path and model in TEXT_MODELS else None
     version = 0
-    background = BackgroundDiagnostics(emit, (p.client_id for p in profiles)) if demo and emit is not None else nullcontext()
+    background = BackgroundDiagnostics(emit or print_row, (p.client_id for p in profiles)) if demo else nullcontext()
     with background as diagnostics:
         if transport == "live":
             settings = LiveSettings(
@@ -153,7 +161,7 @@ def main(grid: Grid, context: Context) -> None:
                 record_policy=emit is not None, emit=emit, save_final=checkpoint, diagnostics=diagnostics,
             )
         for row in rows:
-            print(json.dumps(row, sort_keys=True), flush=True)
+            print_row(row)
             if emit is not None:
                 emit({"event": "initial" if row.get("tick") == -1 else "tick", **row})
                 version = row.get("version", version)

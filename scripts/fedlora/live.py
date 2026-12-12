@@ -69,7 +69,9 @@ def run_buffered(
     attempts = dict.fromkeys(nodes, 0)
     influence = {profile.client_id: 0.0 for profile in nodes.values()}
     outcomes: Counter[str] = Counter()
-    yield {"event": "initial", "version": 0, **precision_metadata(nodes.values()), **evaluate(initial)}
+    defer_initial = config.defer_initial_validation and diagnostics is not None
+    initial_metrics = {"validation_pending": True} if defer_initial else evaluate(initial)
+    yield {"event": "initial", "version": 0, **precision_metadata(nodes.values()), **initial_metrics}
 
     def result_event(task: Pending, status: str, now: float, **details) -> dict:
         outcomes[status] += 1
@@ -162,6 +164,8 @@ def run_buffered(
 
     if diagnostics is not None:
         diagnostics.finish()
+        if defer_initial:
+            diagnostics.report_evaluation(0, evaluate, initial)
     metrics = evaluate(buffer.current)
     if save_final is not None:
         save_final(buffer.version, buffer.current)

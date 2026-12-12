@@ -144,6 +144,10 @@ function receive(event) {
   }
   if (event.event === "initial") {
     data.version = version;
+    const label = event.validation_pending ? "Base adapter ready" : "Base adapter evaluated";
+    recordActivity(event, label, "Global version 0", "", "◇");
+  }
+  if (event.event === "validation" && version === 0 && !data.points.has(version)) {
     recordActivity(event, "Base adapter evaluated", "Global version 0", "", "◇");
   }
   if (event.event === "influence" && data.commit?.version === version) {

@@ -22,8 +22,16 @@ class InfluenceTests(unittest.TestCase):
         sync = list(simulate(config, initial, train, evaluate, profiles=profiles, measure=True))
         events = []
         with BackgroundDiagnostics(events.append, range(len(profiles))) as diagnostics:
-            for row in simulate(config, initial, train, evaluate, profiles=profiles, measure=True, diagnostics=diagnostics):
-                events.append({"event": "tick", **row})
+            for row in simulate(
+                config, initial, train, evaluate,
+                profiles=profiles, measure=True, diagnostics=diagnostics,
+            ):
+                events.append({"event": "initial" if row["tick"] == -1 else "tick", **row})
+        self.assertTrue(events[0]["validation_pending"])
+        baseline = [event for event in events if event["event"] == "validation" and event["version"] == 0]
+        self.assertEqual(baseline, [{"event": "validation", "version": 0, "fixture_mse": sync[0]["fixture_mse"]}])
+        last_commit = max(i for i, event in enumerate(events) if event.get("accepted_ages"))
+        self.assertGreater(events.index(baseline[0]), last_commit)
         expected = {row["version"]: row for row in sync if "influence_gini" in row}
         actual = [event for event in events if event["event"] == "influence"]
         self.assertEqual([row["version"] for row in actual], list(expected))

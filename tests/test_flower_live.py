@@ -4,19 +4,21 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fedlora import fixture
+from fedlora.influence import BackgroundDiagnostics
 from fedlora.profiles import device_profiles
-from fedlora.simulation import Job, RunConfig
+from fedlora.simulation import DemoRunConfig, Job, RunConfig
 
 
 @unittest.skipUnless(find_spec("flwr"), "requires Flower")
 class LiveTransportTests(unittest.TestCase):
-    def _run(self, *, ticks=1, max_age=2, save_final=None):
+    def _run(self, *, ticks=1, max_age=2, save_final=None, diagnostics=None):
         from flwr.app import ConfigRecord, RecordDict
         from flwr.supercore.task_identity import TaskIdentity
 
         from fedlora.flower_live import LiveSettings, run_live
         from fedlora.flower_records import decode_adapter, encode_adapter
 
+        initial = fixture.initial_adapter(17, 16)
         now = 0.0
         profiles = {100 + profile.client_id: profile for profile in device_profiles()}
 
@@ -66,12 +68,14 @@ class LiveTransportTests(unittest.TestCase):
             nonlocal now
             now += seconds
 
-        config = RunConfig(ticks=ticks, max_age=max_age)
+        config_type = DemoRunConfig if diagnostics is not None else RunConfig
+        config = config_type(ticks=ticks, max_age=max_age)
         with patch.multiple(TaskIdentity, _run_id=1, _task_id=2, _node_id=3):
             return list(run_live(
                 FakeGrid(), config, LiveSettings(reply_timeout=1.3, buffer_wait=0.2), profiles,
-                fixture.initial_adapter(17, 16), lambda state: fixture.evaluate(state, 17),
+                initial, lambda adapter: fixture.evaluate(adapter, 17),
                 clock=lambda: now, pause=pause, save_final=save_final,
+                diagnostics=diagnostics,
             ))
 
     def test_late_reply_is_discounted_and_missing_client_times_out(self):
@@ -106,3 +110,14 @@ class LiveTransportTests(unittest.TestCase):
         version, adapter = checkpoints[0]
         self.assertEqual(version, rows[-1]["version"])
         self.assertEqual(fixture.evaluate(adapter, 17)["fixture_mse"], rows[-1]["fixture_mse"])
+
+    def test_demo_reports_deferred_version_zero_validation(self):
+        events = []
+        with BackgroundDiagnostics(events.append, range(5)) as diagnostics:
+            rows = self._run(diagnostics=diagnostics)
+        self.assertTrue(rows[0]["validation_pending"])
+        self.assertEqual(events, [{
+            "event": "validation", "version": 0,
+            **fixture.evaluate(fixture.initial_adapter(17, 16), 17),
+        }])
+        self.assertAlmostEqual(rows[-1]["fixture_mse"], self._run()[-1]["fixture_mse"])
