@@ -2,6 +2,8 @@
 
 `flower/` pins upstream Flower 1.43.0. The project package lives in `scripts/fedlora/`.
 
+For a new development task, see [AGENTS.md](AGENTS.md), the [project handoff](PROJECT_STATE.md), and the [planned tasks](TASKS.md).
+
 | Directory | Purpose |
 | --- | --- |
 | `distributed/` | TCP server and client, Flower app entry points, and shared local job setup |
