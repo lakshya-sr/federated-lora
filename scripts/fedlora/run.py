@@ -6,11 +6,13 @@ from collections.abc import Sequence
 
 from .backends import get_backend
 from .aggregation import FEDERATED_METHODS, FIXED_RANK_METHODS
+from .local_cache import use_prepared_hf_cache
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, device_profiles
 from .simulation import Job, RunConfig, TrainingResult, simulate
 
 
 def main() -> None:
+    use_prepared_hf_cache()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("fixture", "gpt-neo", "tinystories", "tinystories-2k"), default="fixture")
     parser.add_argument("--method", choices=(*FEDERATED_METHODS, "central"), default="compact")

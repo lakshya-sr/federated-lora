@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from ..aggregation import FEDERATED_METHODS
 from ..distributed.data import split_for_devices
+from ..local_cache import use_prepared_hf_cache
 from .processes import listening_port
 
 
@@ -79,6 +80,7 @@ def demo(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    use_prepared_hf_cache()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset_dir", type=Path, nargs="?", help="prepared Dolly benchmark for TinyStories")
     parser.add_argument("--output", type=Path, help="create the demo run in this directory")

@@ -23,6 +23,7 @@ from ..checkpoint import ModelConfig, save_checkpoint
 from ..demos.llama import MODEL as LLAMA_MODEL
 from ..influence import BackgroundDiagnostics
 from ..live import Arrival, LiveSettings, Pending, run_buffered
+from ..local_cache import use_prepared_hf_cache
 from ..profiles import CLIENT_PRECISIONS, Profile
 from ..simulation import DemoRunConfig, Job, RunConfig, SaveFinal, TrainingResult, simulate
 from ..telemetry import EventSink, startup_stage
@@ -445,6 +446,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    use_prepared_hf_cache()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5100)

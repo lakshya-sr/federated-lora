@@ -9,10 +9,12 @@ from urllib.parse import urlsplit
 from zipfile import BadZipFile
 
 from ..checkpoint import read_checkpoint_config
+from ..local_cache import use_prepared_hf_cache
 from .http import CHAT_LOG, UI, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
 
 
 def main() -> None:
+    use_prepared_hf_cache()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--output", type=Path, default=Path("outputs/dashboard"), help="discover saved training runs here")

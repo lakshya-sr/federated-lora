@@ -1,6 +1,6 @@
 # Federated LoRA state and reference
 
-Updated on 13 December 2026. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
+Updated on 14 December 2026. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
 
 - [Feature freeze](#feature-freeze), [system map](#system-map), and [verified state](#verified-state)
 - [Setup and operation](#setup-and-operation) and [local demos](#run-a-demo)
@@ -45,6 +45,9 @@ failed generations out of subsequent model context.
   x86-64 executable served the client UI outside the checkout and completed
   a TinyStories TCP training job that the server committed.
   [Wheel check](outputs/feature-freeze/wheel-smoke.log) · [Packaged UI check](outputs/feature-freeze/packaged-client-web.log) · [Packaged training check](outputs/feature-freeze/packaged-client-smoke.log)
+- Chat, the dashboard, and the standalone inference and training commands reuse
+  a prepared `outputs/hf-cache` Hugging Face cache when `HF_HOME` is unset, so
+  cached offline runs need no extra environment variable. [Cache selection](scripts/fedlora/local_cache.py)
 
 Hosted desktop builds and native ARM64 Android verification remain open.
 The hosted matrix requires a Git remote, and the Android check needs a

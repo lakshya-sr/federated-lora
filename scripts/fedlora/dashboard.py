@@ -29,6 +29,7 @@ from .demos.processes import terminate
 from .distributed import local_console
 from .inference.http import CHAT_LOG, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
 from .checkpoint import CHECKPOINT_NAME
+from .local_cache import use_prepared_hf_cache
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, configure_devices, device_profiles
 
 
@@ -506,6 +507,7 @@ def main() -> None:
     app = args.app_dir.resolve()
     if not (app / "pyproject.toml").is_file():
         parser.error("Run from the repository root or point --app-dir to the Flower app.")
+    cache = use_prepared_hf_cache(app.parent)
     try:
         manager = RunManager(app, args.output.resolve(), find_command("flwr"), find_command("flower-superlink"))
     except RuntimeError as exc:
@@ -514,6 +516,8 @@ def main() -> None:
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(manager)) as server:
         configure_chat_logging(manager.output)
         print(f"Training console at http://127.0.0.1:{server.server_port}", flush=True)
+        if cache is not None:
+            print(f"Using prepared Hugging Face cache at {cache}", flush=True)
         chat_logger.info("chat diagnostics log=%s", manager.output / CHAT_LOG)
 
         def interrupt(signum, frame):

@@ -36,7 +36,9 @@ python -m fedlora.dashboard
 
 In the [training console](http://127.0.0.1:8765), go to **Run settings**, select
 **Fixture smoke test**, then click **Start run**. The dashboard starts
-its five local Flower clients. For a pinned Linux x86-64 environment, follow the
+its five local Flower clients. Chat and training launched from the console reuse
+the prepared cache in `outputs/hf-cache` when `HF_HOME` is unset. For a pinned
+Linux x86-64 environment, follow the
 [CPU setup guide](AGENTS.md#reproduce-the-cpu-demo-environment).
 
 Both the training overview and MASSIVE show validation by adapter version

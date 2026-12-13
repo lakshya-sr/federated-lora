@@ -17,6 +17,7 @@ from uuid import uuid4
 from ..backends import Backend, get_backend
 from ..profiles import CLIENT_PRECISIONS, Profile
 from ..demos.llama import MODEL as LLAMA_MODEL
+from ..local_cache import use_prepared_hf_cache
 from ..telemetry import EventSink, startup_stage
 from ..aggregation import METHODS
 from .data import read_local_examples
@@ -229,6 +230,7 @@ def run(args: argparse.Namespace, *, emit: EventSink | None = None, stop: Event 
     )
 
 def main() -> None:
+    use_prepared_hf_cache()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5100)

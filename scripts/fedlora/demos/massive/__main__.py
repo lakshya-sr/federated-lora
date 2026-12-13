@@ -10,6 +10,7 @@ from pathlib import Path
 from time import sleep
 from uuid import uuid4
 
+from ...local_cache import use_prepared_hf_cache
 from ...telemetry import file_sink
 from ..processes import listening_port
 from .data import download, partition, read, write
@@ -91,6 +92,7 @@ def demo(directory: Path, cache: Path, dataset_file: Path | None, settings: dict
 
 
 def main() -> None:
+    use_prepared_hf_cache()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cache", type=Path, default=CACHE, help="cache for the dataset and Google checkpoint")
