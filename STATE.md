@@ -22,7 +22,7 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 
 ## Verified state
 
-- **Regression suite.** All 61 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. The suite covers TCP uploads through the client UI, duplicate and cross-origin Start requests, and stopping a worker before it uploads. [Regression log](outputs/client-web-verification/tests-verified.log)
+- **Regression suite.** All 56 remaining tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle after five tests specific to retired study tools were removed. The suite covers TCP uploads through the client UI, duplicate and cross-origin Start requests, and stopping a worker before it uploads. [Regression log](outputs/stability/experiment-cleanup-tests.log)
 - **Pretrained LLaMA clients.** The FP32 `stories-llama` profile trains Q and V LoRA factors on a frozen pretrained TinyStories LLaMA 15M. TCP and Flower publish NPZ and GGUF adapters directly from NumPy. The two-client TCP benchmark on an Intel Core i3-3217U used a prepared base bundle, two rank-8 clients, two local steps, and two FedIT rounds. Median time to the final adapter fell from 20.41 s with a converter subprocess per version to 9.97 s with a shared process and 4.95 s with the direct writer. The final GGUF write took 17 ms from aggregation start. Both adapter versions matched the reference byte for byte and loaded in llama.cpp. [Direct exporter benchmark](outputs/application-profile/DIRECT_GGUF.md)
 - **LLaMA TCP client profile.** In three loopback runs with the same rank-8, two-step workload, median launch to first acknowledged upload was 2.46 s across six client processes. CLI imports and Dolly shard parsing took about 1.00 s combined. The isolated two-step job took 0.514 s, with about 56% in the transformer and 41% in vocabulary projection, softmax, and loss. Loopback upload RPCs took 2–3 ms. Median client peak RSS was 155 MiB. [Client profile and samples](outputs/client-profile/README.md)
 - **TinyStories GPT-Neo demo performance.** The demo uses supervised-token vocabulary projection, bounded length-aware evaluation batches, and client model reuse with a fresh optimizer per job. Optional diagnostics run off the publish path, and compact aggregation uses dense SVD when the reduced core reaches the layer size. On the measured x86-64 CPU, rank-2 warm job median fell from 1.02 s to 0.46 s, full holdout evaluation from 359 s to 207 s, and the two-client TCP run from 55.5 s to 37.8 s. Both TCP runs accepted all six updates. [Baseline](outputs/performance-profile/PERFORMANCE_PLAN.md) · [Stage comparison](outputs/tinystories-performance/stage-comparison.json) · [Optimized TCP trace](outputs/tinystories-performance/tcp-timeline.json)
@@ -724,6 +724,12 @@ the same job directly in Termux. Record results under [DEVICE-01](TASKS.md#devic
 
 ## Reproduce the experiments
 
+The maintained tools cover the Dolly comparison, the matched full-holdout
+baseline, the dropout pilot and sweep, and the system profiler. The targeted
+policy, clipping, influence report, and mixed-precision study scripts are
+available at Git revision `3316e27`. Their results are in the
+[research record](#design-and-research-record).
+
 ### Run the Dolly-15k comparison
 
 Activate the project environment and install the training extra first. Set
@@ -855,97 +861,6 @@ python -m fedlora.system_profile --model tinystories-2k --max-length 48 \
   --dataset-dir outputs/dolly-seed17 --output outputs/matched-fp32/system-profile.json
 ```
 
-#### Reproduce the full-holdout server ablations
-
-```sh
-python -m fedlora.policy_study --output outputs/policy-ablation
-python -m fedlora.policy_report outputs/policy-ablation
-```
-
-These commands use the completed matched study as the reference. For each
-seed, they rerun compact SVD under 30% capability-correlated dropout and
-disable capping, clipping, and staleness discounting one at a time. The
-report verifies the reference holdout scores, per-tick training token
-counts, accepted and dropped uploads, and logged policy coefficients.
-It reports full-holdout perplexity and cumulative leave-one-out influence.
-
-#### Select and stress-test a clipping bound
-
-```sh
-python -m fedlora.clip_study --output outputs/clipping-study --phase tune
-python -m fedlora.clip_study --output outputs/clipping-study --phase stress
-python -m fedlora.clip_report outputs/clipping-study
-```
-
-The tuning phase runs bounds 1.0 and 2.0 at 30% capability-correlated
-dropout and reuses the 0.5 and clipping-off policy-ablation traces. It
-selects the finite bound with the lowest mean worst-client perplexity
-among candidates whose mean influence Gini is at most 0.02 above the 0.5
-reference. The stress phase records that selection before running it and
-0.5 at 50% dropout. It uses independent outage seeds on the same Dolly
-splits. The runner verifies the split hashes and settings and can resume
-finished traces or exact local training batches.
-
-To refine the selection, pass the completed original clipping study.
-
-```sh
-python -m fedlora.clip_study --prior outputs/clipping-study --output outputs/clipping-refinement --phase tune
-python -m fedlora.clip_study --prior outputs/clipping-study --output outputs/clipping-refinement --phase stress
-python -m fedlora.clip_report outputs/clipping-refinement --prior outputs/clipping-study
-```
-
-The refinement compares bounds 0.75 and 0.875 with the 0.5 reference at
-30% dropout. It reuses the 1.0 tuning trace for context and applies a
-stricter Gini allowance of 0.015 for selection. The 50% stress phase locks
-the selection, tests both 0.5 and 1.0 as controls, and uses a fresh set of
-outage seeds. Its Gini allowance is 0.020.
-
-#### Confirm bound 0.75 across fresh dropout schedules
-
-```sh
-python -m fedlora.clip_confirmation --output outputs/clipping-confirmation
-python -m fedlora.clip_confirmation_report outputs/clipping-confirmation
-```
-
-The confirmation locks 0.75 against 0.5 before training. Each Dolly
-split uses two fresh 50% capability-correlated dropout schedules, and
-each schedule runs both bounds. The report applies the 0.020 allowance
-to the mean paired increase in influence Gini and shows the individual
-schedules. It averages the two schedules within each split before
-computing the mean and sample SD across splits. To run the schedules
-in separate workers, pass `--replicate 1` or `--replicate 2`.
-
-#### Reproduce the matched mixed-precision study
-
-```sh
-python -m pip install -e './scripts[training,low-precision,report]'
-python -m fedlora.precision_study --output outputs/matched-precision
-python -m fedlora.precision_study --suite baselines --output outputs/matched-precision/baselines
-python -m fedlora.precision_cost --output outputs/matched-precision/client-cost.json
-python -m fedlora.precision_report outputs/matched-precision
-```
-
-The study combines the FP32 compact-SVD traces from `outputs/matched-fp32`
-with new FP16 and mixed FP16/NF4 runs on the same seeds. It uses the same
-ranks, local training budget, and 0% and 30% capability-correlated upload
-loss schedules. Final perplexity uses the complete holdouts with FP32
-server evaluation. Finished training traces and individual cost
-measurements resume when the commands are repeated.
-
-Incomplete training traces reuse completed local batches when the
-dispatched adapters, model settings, trainer implementation, and package
-versions match.
-
-Run the cost command after the training workers finish. By default it uses
-the first matched split and repeats the same local job three times in a
-fresh single-threaded process for each client and applicable precision.
-The report shows median training time, process peak RSS, and frozen
-parameter storage measured separately.
-
-The baseline suite also runs FedIT, FFA-LoRA, FLoRA, and FlexLoRA under
-mixed precision and the 30% capability-correlated trace. The report compares
-all five federated methods to their matched FP32 references.
-
 ### Run the paired dropout pilot
 
 Prepare `outputs/dolly-seed17`, `outputs/dolly-seed23`, and
@@ -1002,7 +917,6 @@ to assemble the complete study.
 ```sh
 python -m fedlora.dropout_study --output outputs/influence-pilot \
   --conditions correlated no-cap --measure
-python -m fedlora.influence_report outputs/influence-pilot
 python -m fedlora.system_profile --dataset-dir outputs/dolly-seed17 \
   --output outputs/system-profile/summary.json
 ```
@@ -1230,7 +1144,7 @@ Each of these compact-SVD runs used three devices, six device-job rounds, zero s
 
 - Pinned CPU dependencies and added a GitHub Actions stability workflow. The workflow checks the install, runs the offline regression suite, and asserts that all three TCP fixture clients upload and that the server commits an update.
 - Added tests for factor math and rank handling, checkpoint loading, PEFT training and Flower integration, seeded partition and replay, influence calculations, networking and transport validation, timeout and dropout handling, mixed-precision paths, dashboard cancellation, and the classification demos. On 7 December 2026, the full offline run with bitsandbytes passed all 51 tests, including NF4 client training and upload. The pinned base CPU environment passed the 50 tests applicable to its installed dependencies.
-- Added checksummed data splits and pinned model revisions. Study runners validate matching settings, split hashes, upload schedules, optimizer/token budgets, and evaluation counts. Reports use saved run records. Completed runs are written atomically and can be reused. Interrupted jobs can reuse cached training batches when the adapter, data, settings, trainer code, and package versions match.
+- Added checksummed data splits and pinned model revisions. Study runners validate matching settings, split hashes, upload schedules, optimizer/token budgets, and evaluation counts. Reports use saved run records. Completed runs are written atomically and can be reused. The archived precision and clipping studies also cached individual training batches.
 - Rehearsed the pinned CPU environment, ran the three-seed MASSIVE benchmark from cached assets, exercised offline dashboard starts and stops, and verified saved predictions from a fresh process. The stability result for seed 17 came from the offline dashboard run.
 - Built a PyInstaller GitHub Actions matrix for Linux x86-64, Linux ARM64, Windows x86-64, and macOS ARM64. The workflow runs on demand or on version tags and packages a binary only after it finishes a TinyStories training job. A local Linux x86-64 build and smoke test were completed. The matrix describes the configured hosted build targets.
 - Built and checked the standalone Linux ARM64 executable locally with **PEX 2.106.0**, **Science 0.21.0**, a bundled **CPython 3.13.18** runtime, and the checksum-pinned ARM64 PyTorch CPU wheel. The archive was about 245 MiB. First launch populates a user runtime cache. ARM64 emulation using Debian 13 confirmed both the fixture update and a real TinyStories LoRA step over TCP, with the server committing each update. The TinyStories job uploaded 16 KiB of adapter tensors in the test.
@@ -1272,4 +1186,4 @@ python -m fedlora.matched_report outputs/matched-fp32
 | Interface and running system | [Training console](outputs/dashboard-preview.png), [Chat preview](outputs/dashboard-chat-preview.png), [Standalone inference preview](outputs/standalone-inference-preview.png), [Demo launch instructions](#run-a-demo) |
 | Text, numbers and code provenance | [Main source and run guide](#setup-and-operation), [Study runners and reports](scripts/fedlora), [Regression suite](tests), [Deployment guide](#run-the-arm64-client-on-android-with-termux) |
 
-The `outputs/` links refer to generated evidence in the project workspace. The study runners and [experiment instructions](#reproduce-the-experiments) contain the commands to regenerate these files in another checkout.
+The `outputs/` links refer to generated evidence in the project workspace. See the [experiment instructions](#reproduce-the-experiments) for current commands and the revision containing retired tools.

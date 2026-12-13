@@ -5,15 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fedlora import fixture
-from fedlora.clip_study import REFINEMENT, choose_bound, schedule_seed
 from fedlora.dropout_report import summarize
 from fedlora.dropout_study import _reuse_run, study_configs, sweep_configs
 from fedlora.dropout_sweep_report import summarize as summarize_sweep
-from fedlora.policy_report import _policies
-from fedlora.precision_report import _trace as read_precision_trace
-from fedlora.profiles import device_profiles, lost_uploads, precision_metadata
-from fedlora.simulation import Job, TrainingResult, simulate
-from fedlora.training_cache import cached_training
+from fedlora.profiles import device_profiles, lost_uploads
+from fedlora.simulation import TrainingResult, simulate
 
 
 def evaluate_fixture(adapter, seed):
@@ -26,31 +22,6 @@ def evaluate_fixture(adapter, seed):
 
 
 class DropoutStudyTests(unittest.TestCase):
-    def test_clip_selection_minimizes_worst_client_perplexity_within_the_gini_budget(self):
-        conditions = {
-            bound: {"gini": {"mean": gini}, "final": {"worst_client_perplexity": {"mean": loss}}}
-            for bound, gini, loss in (
-                ("0.5", 0.387, 5400), ("1.0", 0.395, 4500), ("2.0", 0.410, 3800),
-                ("off", 0.390, 3600),
-            )
-        }
-        self.assertEqual(choose_bound(conditions), "1.0")
-
-    def test_clip_refinement_uses_a_tighter_selection_budget_and_new_stress_schedule(self):
-        conditions = {
-            bound: {"gini": {"mean": gini}, "final": {"worst_client_perplexity": {"mean": loss}}}
-            for bound, gini, loss in (
-                ("0.5", 0.387, 5400), ("0.75", 0.396, 4700),
-                ("0.875", 0.404, 4400), ("1.0", 0.390, 4100),
-            )
-        }
-        candidates = ("0.5", *REFINEMENT.new_bounds)
-        chosen = choose_bound(conditions, REFINEMENT.tuning_allowance, candidates)
-        self.assertEqual(chosen, "0.75")
-        self.assertEqual(REFINEMENT.stress_bounds(chosen), ("0.5", "1.0", "0.75"))
-        self.assertEqual(schedule_seed(17, "tune", REFINEMENT), 17)
-        self.assertNotEqual(schedule_seed(17, "stress", REFINEMENT), schedule_seed(17, "stress"))
-
     def test_independent_outage_seed_changes_the_schedule_without_changing_the_training_seed(self):
         seed = 17
         config = study_configs(seed, ticks=4, cap=20, clip=0.01)["correlated"]
@@ -63,7 +34,7 @@ class DropoutStudyTests(unittest.TestCase):
             }
 
         initial = fixture.initial_adapter(seed, 16)
-        alternate_seed = schedule_seed(seed, "stress")
+        alternate_seed = 18
 
         def run(outage_seed):
             rows = list(simulate(
@@ -83,89 +54,6 @@ class DropoutStudyTests(unittest.TestCase):
             [row["supervised_tokens"] for row in original[1:]],
             [row["supervised_tokens"] for row in stressed[1:]],
         )
-
-    def test_training_resume_replays_only_the_same_dispatched_adapter(self):
-        seed = 17
-        profile = device_profiles()[-1]
-        job = Job(profile, 0, 0, fixture.initial_adapter(seed, profile.rank))
-        calls = []
-
-        def train(job):
-            calls.append(job)
-            return TrainingResult(fixture.train(job, seed), 12, 8, 100)
-
-        with TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            original = cached_training(train, directory, "study")([job])[profile.client_id]
-            resumed = cached_training(train, directory, "study")([job])[profile.client_id]
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(resumed.supervised_tokens, original.supervised_tokens)
-            self.assertEqual(resumed.frozen_parameter_bytes, original.frozen_parameter_bytes)
-            self.assertEqual(
-                resumed.adapter["projection"].a.tobytes(), original.adapter["projection"].a.tobytes(),
-            )
-            self.assertEqual(
-                resumed.adapter["projection"].b.tobytes(), original.adapter["projection"].b.tobytes(),
-            )
-            changed = Job(profile, 0, 0, fixture.initial_adapter(seed + 1, profile.rank))
-            cached_training(train, directory, "study")([changed])
-            self.assertEqual(len(calls), 2)
-
-    def test_precision_trace_rejects_a_storage_change_between_ticks(self):
-        seed = 17
-        config = study_configs(seed, ticks=2, cap=20, clip=0.01)["zero"]
-        profiles = device_profiles(precision_profile="mixed")
-        expected = precision_metadata(profiles)["client_precision"]
-
-        def train_batch(jobs):
-            return {
-                job.profile.client_id: TrainingResult(
-                    fixture.train(job, seed),
-                    frozen_parameter_bytes=10 if job.profile.precision == "nf4" else 20,
-                )
-                for job in jobs
-            }
-
-        rows = list(simulate(
-            config, fixture.initial_adapter(seed, 16), train_batch,
-            lambda adapter: evaluate_fixture(adapter, seed), profiles=profiles,
-            time_aggregation=True,
-        ))
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "mixed.jsonl"
-            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
-            _, storage = read_precision_trace(path, expected, config.ticks)
-            self.assertEqual(storage["4"], 10)
-
-            rows[2]["frozen_parameter_bytes_by_client"][4] = 20
-            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "inconsistent frozen parameter storage"):
-                read_precision_trace(path, expected, config.ticks)
-
-    def test_policy_validator_rejects_weights_that_disagree_with_the_config(self):
-        seed = 17
-        config = study_configs(seed, ticks=4, cap=20, clip=0.01)["correlated"]
-        profiles = device_profiles()
-
-        def train_batch(jobs):
-            return {job.profile.client_id: TrainingResult(fixture.train(job, seed)) for job in jobs}
-
-        rows = list(simulate(
-            config, fixture.initial_adapter(seed, 16), train_batch,
-            lambda adapter: evaluate_fixture(adapter, seed),
-            profiles=profiles, record_policy=True,
-        ))
-        counts = tuple(profile.examples for profile in profiles)
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "run.jsonl"
-            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
-            self.assertGreater(_policies(path, config, counts)["clipped"], 0)
-
-            commit = next(row for row in rows if row.get("update_policy"))
-            next(iter(commit["update_policy"].values()))["effective_weight"] *= 2
-            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "logged policy weights disagree"):
-                _policies(path, config, counts)
 
     def test_sweep_matches_loss_budgets_and_starts_bursts_contiguously(self):
         profiles = device_profiles()
