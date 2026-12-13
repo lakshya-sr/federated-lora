@@ -229,6 +229,9 @@ The device can run the executable without a Python install or this repository.
 ./fedlora-client --host 192.168.1.20 --port 5100 --id laptop-a --rank 4 --steps 2
 ```
 
+Run `./fedlora-client --web-ui` to configure, start, and stop the client from
+a browser on the training device. [Client UI instructions](scripts/client_binary/README.md#control-a-client-in-the-browser)
+
 On Windows, use `.\fedlora-client.exe` with the same flags. For the TinyStories
 server below, add `--train-file client-001.jsonl`. The client downloads the pinned
 model on first use or reads it from the local Hugging Face cache.

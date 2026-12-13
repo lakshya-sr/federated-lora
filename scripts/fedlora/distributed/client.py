@@ -10,17 +10,18 @@ from dataclasses import dataclass
 from functools import partial
 from math import isfinite
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 from uuid import uuid4
 
 from ..backends import Backend, get_backend
 from ..profiles import CLIENT_PRECISIONS, Profile
 from ..demos.llama import MODEL as LLAMA_MODEL
-from ..telemetry import startup_stage
+from ..telemetry import EventSink, startup_stage
 from ..aggregation import METHODS
 from .data import read_local_examples
 from .protocol import Packet, RequestError, pack_adapter, socket_request, unpack_adapter
-from .training import local_job
+from .training import ClientStopped, local_job
 
 
 def session_id(path: Path | None) -> str:
@@ -54,38 +55,62 @@ class Worker:
 
 def fit(
     settings: Worker, load_backend: Callable[[dict], Backend], *, examples: int, has_local_data: bool = False,
+    emit: EventSink | None = None, stop: Event | None = None,
 ) -> None:
     """Train using the caller's local backend for each dispatched task."""
     identity = {"device": settings.device_id, "session": settings.session}
     address = settings.address
     rng = random.Random(settings.seed)
 
+    def publish(event: dict) -> None:
+        if emit is None:
+            print(json.dumps(event), flush=True)
+        else:
+            emit(event)
+
+    def check_stop() -> None:
+        if stop is not None and stop.is_set():
+            raise ClientStopped
+
+    def pause(seconds: float) -> None:
+        if stop is None:
+            sleep(seconds)
+        elif stop.wait(seconds):
+            raise ClientStopped
+
     def exchange(kind: str, *, arrays=None, retry=True, **fields) -> Packet:
         packet = Packet({"kind": kind, **identity, **fields}, arrays or {})
         deadline = monotonic() + settings.reconnect_timeout
         while True:
+            if kind != "leave":
+                check_stop()
             try:
                 return socket_request(address, packet, timeout=5 if retry else 1)
             except (OSError, EOFError):
                 if not retry or monotonic() >= deadline:
                     raise
-                sleep(settings.poll_interval)
+                pause(settings.poll_interval)
 
     registered = exchange(
         "register", rank=settings.rank, steps=settings.steps, examples=examples,
         precision=settings.precision, delay=settings.delay_profile, has_shard=has_local_data,
     ).fields
-    options = registered["options"]
-    seed = options["seed"]
-    profile = Profile(**registered["profile"])
-    if profile.examples != examples:
-        raise RequestError("the local example count changed after this device registered")
-    print(json.dumps({"event": "connected", "device": settings.device_id, **registered["profile"]}), flush=True)
-
-    backend = load_backend(options)
-
     completed = 0
     try:
+        check_stop()
+        options = registered["options"]
+        seed = options["seed"]
+        profile = Profile(**registered["profile"])
+        if profile.examples != examples:
+            raise RequestError("the local example count changed after this device registered")
+        connected = {"event": "connected", "device": settings.device_id, **registered["profile"]}
+        if emit is not None:
+            connected["model"] = options["model"]
+        publish(connected)
+        backend = load_backend(options)
+        if emit is not None:
+            emit({"event": "ready"})
+
         while True:
             packet = exchange("poll")
             kind = packet.fields["kind"]
@@ -94,7 +119,7 @@ def fit(
                     raise RequestError(packet.fields["error"])
                 break
             if kind == "idle":
-                sleep(settings.poll_interval)
+                pause(settings.poll_interval)
                 continue
             if kind != "job":
                 raise RequestError(f"unexpected reply kind {kind}")
@@ -105,6 +130,10 @@ def fit(
             tick, version, method = fields["attempt"], fields["version"], fields["method"]
 
             def progress(step: int) -> None:
+                check_stop()
+                if emit is not None:
+                    emit({"event": "progress", "attempt": tick, "version": version,
+                          "step": step, "steps": profile.steps})
                 try:
                     exchange("progress", job=key, step=step, retry=False)
                 except (OSError, EOFError):
@@ -125,23 +154,23 @@ def fit(
                 job.validate(result.adapter)
             except (ValueError, RuntimeError, OSError, ImportError, KeyError) as error:
                 reply = exchange("client-error", job=key, message=str(error))
-                print(json.dumps({"event": "client-error", "attempt": tick, "reason": str(error)}), flush=True)
+                publish({"event": "client-error", "attempt": tick, "reason": str(error)})
             else:
                 if settings.reply_delay:
-                    sleep(settings.reply_delay)
+                    pause(settings.reply_delay)
                 if rng.random() < settings.dropout_rate:
                     reply = exchange("dropped", job=key)
-                    print(json.dumps({"event": "dropped", "attempt": tick}), flush=True)
+                    publish({"event": "dropped", "attempt": tick})
                 else:
                     reply = exchange(
                         "result", job=key, arrays=pack_adapter(result.adapter, only_b=rule.shared_basis),
                         input_tokens=result.input_tokens, supervised_tokens=result.supervised_tokens,
                         frozen_parameter_bytes=result.frozen_parameter_bytes,
                     )
-                    print(json.dumps({
+                    publish({
                         "event": "upload", "attempt": tick, "version": version,
                         "bytes": job.upload_bytes(result.adapter), "server": reply.fields["kind"],
-                    }), flush=True)
+                    })
             completed += 1
             if reply.fields["kind"] == "done":
                 if reply.fields.get("error"):
@@ -150,7 +179,7 @@ def fit(
             if settings.leave_after is not None and completed >= settings.leave_after:
                 exchange("leave", retry=False)
                 break
-    except KeyboardInterrupt:
+    except (ClientStopped, KeyboardInterrupt, OSError, EOFError, RuntimeError, ValueError, ImportError, KeyError):
         try:
             exchange("leave", retry=False)
         except (OSError, EOFError, RequestError):
@@ -158,7 +187,7 @@ def fit(
         raise
 
 
-def run(args: argparse.Namespace) -> None:
+def run(args: argparse.Namespace, *, emit: EventSink | None = None, stop: Event | None = None) -> None:
     data = read_local_examples(args.train_file) if args.train_file else None
 
     def load_backend(options: dict) -> Backend:
@@ -196,6 +225,7 @@ def run(args: argparse.Namespace) -> None:
             reply_delay=args.reply_delay, dropout_rate=args.dropout_rate, leave_after=args.leave_after,
         ),
         load_backend, examples=len(data.rows) if data else args.examples, has_local_data=data is not None,
+        emit=emit, stop=stop,
     )
 
 def main() -> None:
@@ -217,7 +247,11 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=17, help="seed for simulated dropouts")
     parser.add_argument("--reconnect-timeout", type=float, default=30)
     parser.add_argument("--poll-interval", type=float, default=0.15)
+    parser.add_argument("--web-ui", action="store_true", help="serve a local web UI for this client")
+    parser.add_argument("--ui-port", type=int, default=8766, help="local web UI port (default: 8766)")
     args = parser.parse_args()
+    if args.web_ui and not 0 <= args.ui_port <= 65535:
+        parser.error("--ui-port must be between 0 and 65535")
     if not 0 <= args.dropout_rate <= 1:
         parser.error("dropout-rate must be between 0 and 1")
     if args.leave_after is not None and args.leave_after < 1:
@@ -225,7 +259,12 @@ def main() -> None:
     if not all(isfinite(value) and value >= 0 for value in (args.reply_delay, args.reconnect_timeout, args.poll_interval)) or args.poll_interval == 0:
         parser.error("timers must be finite and nonnegative, with a positive poll interval")
     try:
-        run(args)
+        if args.web_ui:
+            from .client_web import serve_ui
+
+            serve_ui(args, run)
+        else:
+            run(args)
     except KeyboardInterrupt:
         sys.exit(130)
     except (OSError, EOFError, RuntimeError, ValueError, ImportError) as error:

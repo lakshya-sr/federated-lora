@@ -10,6 +10,10 @@ from ..profiles import Profile
 from ..simulation import Job
 
 
+class ClientStopped(Exception):
+    """A local control requested that the worker leave."""
+
+
 def local_job(
     backend: Backend,
     profile: Profile,

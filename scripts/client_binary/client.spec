@@ -10,7 +10,7 @@ analysis = Analysis(
     datas=sum(
         (copy_metadata(name, recursive=True) for name in ("torch", "transformers", "peft")),
         [],
-    ),
+    ) + [(str(package_dir.parent / "fedlora/distributed/client_ui"), "fedlora/distributed/client_ui")],
     hiddenimports=[
         # Transformers resolves model and tokenizer classes lazily.
         "transformers.models.bloom.modeling_bloom",

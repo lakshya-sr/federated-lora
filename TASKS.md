@@ -25,6 +25,8 @@ Use the [Android guide](scripts/client_binary/ANDROID.md) with an ARM64 phone an
 
 The lightweight `stories-llama` build for Linux ARM64 uses the NumPy client at revision `cea3b03` and produces a 56.10 MiB standalone archive. The packaged client completed a rank-8 FP32 LLaMA step and uploaded a 216 KiB adapter under Debian 13 ARM64 emulation. The TCP server committed version 1 and published both adapter formats. Physical-device testing remains under DEVICE-01. [Build and smoke commands](scripts/client_binary/README.md#build-the-lightweight-llama-client) · [ARM64 release](outputs/client-arm64/stories-llama/README.md)
 
+The ARM64 client also has a browser-controlled build. Launch it with `--web-ui` to configure the TCP connection and local training paths, start or stop the client, and follow optimizer steps and uploads. [Client UI instructions](scripts/client_binary/README.md#control-a-client-in-the-browser) · [ARM64 web UI release](outputs/client-arm64/stories-llama-web/README.md)
+
 ## PERF-01 · Cold startup
 
 The prior loopback trace spent 27.3 s from roster completion to initial metrics, which included model-stack import, first model construction, and initial evaluation. Measure those phases separately in the optimized TCP and Flower demo paths. Use time to first accepted update and peak RSS to judge any change. Keep warm-job speed and validation quality in the comparison. Adapt progress polling or buffer settings only if the target-device trace shows that they materially contribute. [Stage profile](outputs/performance-profile/stage-timings.json), [Optimized trace](outputs/tinystories-performance/tcp-timeline.json)

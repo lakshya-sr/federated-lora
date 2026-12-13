@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Federated LoRA Client</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <span class="product">Federated LoRA</span>
+      <span class="surface">TCP client</span>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <div>
+        <h1>Client control</h1>
+        <p>Connect this device to a training server and send local updates.</p>
+      </div>
+      <div class="status" id="status" data-state="idle" role="status">Idle</div>
+    </div>
+    <div class="layout">
+      <section class="panel settings" aria-labelledby="settings-heading">
+        <h2 id="settings-heading">Connection settings</h2>
+        <form id="settings">
+          <fieldset id="fields" disabled>
+            <div class="host-row">
+              <label>Server host<input name="host" required maxlength="253" spellcheck="false"></label>
+              <label>TCP port<input name="port" type="number" required min="1" max="65535"></label>
+            </div>
+            <label>Device ID<input name="device_id" required maxlength="64" pattern="[a-zA-Z0-9_.\-]{1,64}" spellcheck="false"></label>
+            <div class="local-fields">
+              <label>Training shard<input name="train_file" placeholder="./client-001.jsonl" spellcheck="false"></label>
+              <label>LLaMA bundle<input name="llama_bundle" placeholder="./bundle" spellcheck="false"></label>
+              <p class="hint">Use paths on this device. For LLaMA training, enter both paths.</p>
+            </div>
+            <div class="pair">
+              <label>LoRA rank
+                <select name="rank"><option>2</option><option>4</option><option>8</option><option>16</option></select>
+              </label>
+              <label>Steps per job<input name="steps" type="number" min="1" max="64" required></label>
+            </div>
+          </fieldset>
+          <p class="form-error" id="form-error" role="alert" hidden></p>
+          <div class="actions">
+            <button id="start" type="submit" disabled>Start client</button>
+            <button id="stop" type="button" disabled>Stop client</button>
+          </div>
+        </form>
+      </section>
+      <div class="monitor">
+        <section class="panel progress-panel" aria-labelledby="progress-heading">
+          <div class="panel-heading">
+            <h2 id="progress-heading">Training progress</h2>
+            <span class="model" id="model" hidden></span>
+          </div>
+          <dl class="metrics">
+            <div><dt>Last job</dt><dd id="job">—</dd></div>
+            <div><dt>Steps</dt><dd id="step">—</dd></div>
+            <div><dt>Uploads acknowledged</dt><dd id="uploads">0</dd></div>
+          </dl>
+          <progress id="progress" value="0" max="1" aria-label="Steps completed in latest job"></progress>
+          <p class="detail" id="detail">Start the client to see its progress.</p>
+        </section>
+        <section class="panel activity" aria-labelledby="activity-heading">
+          <h2 id="activity-heading">Activity</h2>
+          <p class="empty" id="empty">Client events will appear here.</p>
+          <ol id="events" tabindex="0" aria-label="Client activity"></ol>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

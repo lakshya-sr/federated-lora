@@ -67,6 +67,24 @@ bash scripts/client_binary/build_arm64.sh
 The build writes `outputs/client-arm64/fedlora-client-linux-arm64.tar`.
 On its first launch this build extracts the runtime into a user cache.
 
+### Control a client in the browser
+
+Run the following on the device that will train.
+
+```sh
+./fedlora-client --web-ui
+```
+
+Open [the local client UI](http://127.0.0.1:8766) on that device. Enter the
+training server address, device ID, and local training paths, then select
+**Start client**. The page shows optimizer steps and acknowledged uploads.
+**Stop client** leaves the server run at the next safe point, which can be
+after the current optimizer step. Use `--ui-port` to change the local port.
+The usual client flags prefill the form, so you can set `--host`,
+`--train-file`, and `--llama-bundle` on the command line.
+
+From source, start the same UI with `python -m fedlora.distributed.client --web-ui`.
+
 ### Build the lightweight LLaMA client
 
 Use the same PEX and Science tools with the `stories-llama` build profile.
