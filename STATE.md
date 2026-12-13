@@ -1,12 +1,54 @@
 # Federated LoRA state and reference
 
-Updated on 13 December 2026. The latest standalone client implementation verified here is revision `6c7d9fe`. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
+Updated on 13 December 2026. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
 
-- [System map](#system-map) and [verified state](#verified-state)
+- [Feature freeze](#feature-freeze), [system map](#system-map), and [verified state](#verified-state)
 - [Setup and operation](#setup-and-operation) and [local demos](#run-a-demo)
 - [Packaged clients and Android](#packaged-clients-and-android)
 - [Reproduce the experiments](#reproduce-the-experiments)
 - [Design and research record](#design-and-research-record)
+
+## Feature freeze
+
+The freeze covers the existing simulator, Flower and TCP training, aggregation
+methods, TinyStories and MASSIVE demos, browser controls, inference, reports,
+and packaging. Changes during the freeze are limited to fixes, usability,
+documentation, and verification. New capabilities stay in [TASKS.md](TASKS.md).
+
+The Flower and MASSIVE dashboards wait for a fresh run status after Start or
+Stop. MASSIVE clears connection errors after reconnecting. The TCP client UI
+can retry after an unresponsive request and keeps its last valid settings if
+a local path cannot be expanded. Chat reports interrupted streams and keeps
+failed generations out of subsequent model context.
+
+- All 57 offline regression tests passed with NF4 dependencies and the
+  pretrained LLaMA parity bundle. The simulator reached adapter version 8
+  and the three-client TCP fixture accepted six uploads and reached version 2.
+  [Regression log](outputs/feature-freeze/regression.log) · [TCP events](outputs/feature-freeze/tcp/events.jsonl)
+- Five-client Flower trace runs matched the explicit FedIT and FlexLoRA
+  controls. The live synthetic GPT-Neo run used both Dense and Compact SVD
+  and accepted stale replies. The browser started TinyStories 2K and LLaMA
+  15M runs and confirmed their published checkpoints.
+  [Trace comparison](outputs/feature-freeze/flower-auto/results.json) · [Live browser check](outputs/feature-freeze/flower-live/browser-check.json) · [TinyStories 2K check](outputs/feature-freeze/tinystories-2k/browser-check.json) · [LLaMA check](outputs/feature-freeze/llama/browser-check.json)
+- The MASSIVE dashboard recovered from a simulated disconnect, stopped an
+  active run, and completed a fresh run with 2,974 official test examples,
+  three local controls, and side-by-side predictions. The browser also
+  streamed and stopped Chat generation and confirmed a real LLaMA upload
+  from the TCP client UI at mobile width. A simulated stream interruption
+  confirmed that Chat restores the prompt and discards the failed turn from
+  model context.
+  [MASSIVE rehearsal](outputs/feature-freeze/massive-rehearsal.log) · [Chart checks](outputs/feature-freeze/massive/massive-browser-check.json) · [Chat and TCP client browser check](outputs/feature-freeze/interfaces-browser-check.json) · [Interrupted stream check](outputs/feature-freeze/chat-recovery.log)
+- The Dolly, matched, dropout pilot, and dropout sweep report commands
+  regenerated their summaries and plots from copies of the recorded runs.
+  [Regenerated reports](outputs/feature-freeze/reports)
+- The installed wheel loaded all browser assets. The standalone Linux
+  x86-64 executable served the client UI outside the checkout and completed
+  a TinyStories TCP training job that the server committed.
+  [Wheel check](outputs/feature-freeze/wheel-smoke.log) · [Packaged UI check](outputs/feature-freeze/packaged-client-web.log) · [Packaged training check](outputs/feature-freeze/packaged-client-smoke.log)
+
+Hosted desktop builds and native ARM64 Android verification remain open.
+The hosted matrix requires a Git remote, and the Android check needs a
+physical phone with Termux and a compatible Tokenizers build.
 
 ## System map
 
@@ -34,7 +76,7 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 - **Research results.** In the matched FP32 Dolly study, fixed-rank FedIT had the lowest final perplexity among federated methods. Under wide ranks, compact SVD's global perplexity rose 2.7% against its flat-rank run, compared with 53.9% for padded factor averaging. In the three-seed MASSIVE comparison, accuracy rose from 64.35% to 68.24% and the shared adapter beat local-only models on unseen intents in all nine device–seed comparisons. [Dolly results](outputs/matched-fp32/results.md), [MASSIVE results](#bert-tiny-on-amazon-massive)
 - **Client web UI.** The local browser panel configures, starts, and stops the TCP client and shows optimizer progress and acknowledged uploads. Desktop and mobile-size Chromium checks covered a real LLaMA upload and stopping a reconnect attempt. The previous 56.10 MiB Linux ARM64 build completed a rank-8 FP32 step at context 16 in emulated Debian 13. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. [Client controls](#control-a-client-in-the-browser) · [ARM64 verification](outputs/client-web-verification/arm-verified/client-status.json)
 - **Android deployment.** The project targets the `stories-llama` TCP client from source in native Termux. The remaining dependencies to verify are the Termux Python version and a Bionic-compatible Tokenizers build. A physical-phone upload is pending. An x86-64 Linux source run verified the NumPy fixture and a real rank-8, context-16 LLaMA upload through the web UI. The server published version 1 in NPZ and GGUF. [Native Termux setup](#run-the-arm64-client-on-android-with-termux) · [Source run](outputs/client-web-verification/native-source-check/llama-client-status.json)
-- **Generated evidence.** `outputs/` holds local caches, benchmark traces, checkpoints, and verification records. Git ignores this directory. Local standalone client binaries, archives, and their sidecar checksums were removed. Desktop and Linux packaging recipes can regenerate builds.
+- **Generated evidence.** `outputs/` holds local caches, benchmark traces, checkpoints, verification records, and the feature-freeze Linux x86-64 executable. Git ignores this directory. Desktop and Linux packaging recipes can regenerate builds.
 
 ## Setup and operation
 
@@ -196,7 +238,7 @@ prompts and generated replies.
 
 Restart the dashboard process after updating the code so the browser and
 backend use the same version. If a previous process still holds the port,
-stop it or launch the updated dashboard with `--port 8766`.
+stop it or launch the updated dashboard with `--port 8770`.
 
 Completed TinyStories GPT-Neo 3.75M runs with a server commit save
 `global-adapter.npz` beside their other run records. Load it with **Chat with

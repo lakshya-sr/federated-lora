@@ -4,12 +4,21 @@ Use these task IDs with the handoff in [STATE.md](STATE.md). Statuses reflect ve
 
 | ID | Task | Status |
 | --- | --- | --- |
+| `FREEZE-01` | Stabilize the current feature set | Feature freeze active. Release checks are tracked in the [freeze status](STATE.md#feature-freeze) |
 | `CLIENT-01` | Fine-tune pretrained TinyStories LLaMA on lightweight clients | TCP, Flower, and adapter reload verified locally. Footprint and larger-model scaling remain open |
 | `DEVICE-01` | Verify the native Termux client on ARM64 Android | Pending a native Tokenizers build and a physical phone on the server's LAN |
-| `RELEASE-01` | Verify release builds and evaluate an Android APK | Linux ARM64 smoke test recorded under QEMU. Native Termux is the prerequisite for the APK |
+| `RELEASE-01` | Verify release builds and evaluate an Android APK | Current Linux x86-64 build passed locally. Earlier Linux ARM64 smoke test recorded under QEMU. Native Termux is the prerequisite for the APK |
 | `PERF-01` | Profile startup, training, and adapter publication | GPT-Neo cold-start changes verified on TCP and Flower. LLaMA profiling and exporter changes verified on TCP loopback |
 | `FED-01` | Validate Flower Auto and compare synchronous and buffered scheduling | Auto verified in trace and live modes. Matched workload comparison remains open |
 | `EVAL-01` | Extend the dropout sweep to complete holdouts | Ready after choosing a runtime budget |
+
+## FREEZE-01 · Feature freeze
+
+Limit changes to fixes, usability, documentation, and verification of existing
+workflows. Keep new capabilities and expanded research runs in the backlog.
+Use the [freeze status](STATE.md#feature-freeze) for verification evidence.
+Desktop builds on other hosts and physical Android testing are tracked under
+`RELEASE-01` and `DEVICE-01`.
 
 ## CLIENT-01 · NumPy LoRA and GGUF inference
 
@@ -25,7 +34,11 @@ Confirm the Termux Python version and NumPy import on a physical ARM64 phone. Bu
 
 ## RELEASE-01 · Standalone clients
 
-The previous Linux ARM64 build bundled web controls from revision `6c7d9fe` in a 56.10 MiB archive. Under Debian 13 and QEMU, the extracted executable completed a rank-8 FP32 LLaMA step at context 16 through the UI API. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. The earlier CLI-only build exceeded its context-32 QEMU smoke timeout. Local binaries and archives have been removed. [Linux build recipe](STATE.md#build-the-lightweight-llama-client) · [QEMU verification](outputs/client-web-verification/arm-verified/client-status.json)
+The Linux x86-64 feature-freeze build served the client UI outside the
+checkout and completed a TinyStories job over TCP. The server committed
+the packaged client's update. [Packaged training check](outputs/feature-freeze/packaged-client-smoke.log) · [Packaged UI check](outputs/feature-freeze/packaged-client-web.log)
+
+The previous Linux ARM64 build bundled web controls from revision `6c7d9fe` in a 56.10 MiB archive. Under Debian 13 and QEMU, the extracted executable completed a rank-8 FP32 LLaMA step at context 16 through the UI API. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. The earlier CLI-only build exceeded its context-32 QEMU smoke timeout. The previous ARM64 artifacts were removed. [Linux build recipe](STATE.md#build-the-lightweight-llama-client) · [QEMU verification](outputs/client-web-verification/arm-verified/client-status.json)
 
 A hosted desktop release requires a configured Git remote and a workflow run. Evaluate an ARM64 APK once `DEVICE-01` establishes that native Python, NumPy, and Tokenizers can complete a real phone upload.
 

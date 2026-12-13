@@ -5,6 +5,10 @@ Clients train and upload LoRA adapters. The server can combine updates from
 clients with different adapter ranks and training speeds. The project
 supports independent TCP clients and Flower simulations.
 
+Federated LoRA is in feature freeze. Current work focuses on bug fixes,
+usability, documentation, and release verification. See the
+[freeze status](STATE.md#feature-freeze) for verified workflows and open checks.
+
 ## Quick start
 
 From the repository root, use Python 3.11–3.13. The quickest run starts
@@ -30,8 +34,8 @@ python -m pip install -e ./scripts
 python -m fedlora.dashboard
 ```
 
-Open the [training console](http://127.0.0.1:8765), select **Fixture smoke
-test** in **Run settings**, then click **Start run**. The dashboard starts
+In the [training console](http://127.0.0.1:8765), go to **Run settings**, select
+**Fixture smoke test**, then click **Start run**. The dashboard starts
 its five local Flower clients. For a pinned Linux x86-64 environment, follow the
 [CPU setup guide](AGENTS.md#reproduce-the-cpu-demo-environment).
 
