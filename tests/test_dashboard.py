@@ -5,6 +5,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -18,6 +19,23 @@ from fedlora.telemetry import file_sink
 
 
 class DashboardTests(unittest.TestCase):
+    def test_failed_thread_start_allows_a_new_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manager = RunManager(root / "scripts", root / "runs", "unused", "unused")
+            self.addCleanup(manager.close)
+
+            def execute(run):
+                manager.finish(run, None)
+
+            with patch("fedlora.dashboard.Thread.start", side_effect=RuntimeError("thread unavailable")):
+                with self.assertRaisesRegex(RuntimeError, "thread unavailable"):
+                    manager.start_workload("flower", {"model": "fixture"}, execute)
+            self.assertIsNone(manager.last_run("flower"))
+            manager.start_workload("flower", {"model": "fixture"}, execute)
+            manager.thread.join(timeout=2)
+            self.assertEqual(manager.snapshot()["run"]["status"], "completed")
+
     def test_massive_assets_and_api_are_mounted_without_the_incident_demo(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(__file__).resolve().parents[1] / "scripts"

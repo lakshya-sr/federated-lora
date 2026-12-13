@@ -112,10 +112,14 @@ function render(data) {
 }
 
 async function request(path, data) {
-  const options = data === undefined ? {} : {
+  const options = { signal: AbortSignal.timeout(8000) };
+  if (data !== undefined) Object.assign(options, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-  };
+  });
   const response = await fetch(path, options);
+  if (!response.headers.get("Content-Type")?.includes("application/json")) {
+    throw new Error(`Client UI request failed (HTTP ${response.status}).`);
+  }
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "The request failed.");
   return body;
@@ -152,6 +156,7 @@ async function act(path, data) {
   } finally {
     sending = false;
     controls();
+    refresh();
   }
 }
 

@@ -31,6 +31,7 @@ let models;
 let run = null;
 let connected = false;
 let busy = false;
+let runRequest;
 let activeWorkload = null;
 let eventCursor = 0;
 let logCursor = 0;
@@ -250,6 +251,11 @@ function syncSettings(event) {
   for (const option of field("method").options) option.disabled = live && !buffered(option.value, live);
   const method = field("method").value;
   const llama = model === llamaModel;
+  if (llama && event?.target.name === "model") {
+    for (const key of ["llama-source", "llama-bundle"]) {
+      if (!field(key).value) field(key).value = defaults[key];
+    }
+  }
   const fp32Only = model === "fixture" || llama;
   if (fp32Only) field("precision-profile").value = "fp32";
   const showDataset = dollyModels.has(model);
@@ -489,10 +495,10 @@ function renderControls() {
       button.replaceChildren(make("span", running() ? "stop-icon" : "play-icon"), document.createTextNode(label));
     }
   }
-  $("settings-fields").disabled = running();
+  $("settings-fields").disabled = running() || busy;
   $("quick-settings").disabled = running() || busy || !connected || !defaults;
   $("settings-lock").hidden = !running();
-  for (const button of [$("reset"), ...document.querySelectorAll(".preset")]) button.disabled = running() || !defaults;
+  for (const button of [$("reset"), ...document.querySelectorAll(".preset")]) button.disabled = running() || busy || !defaults;
   const connection = $("connection");
   connection.className = `connection ${connected ? "online" : "offline"}`;
   connection.replaceChildren(make("span", "status-dot"), document.createTextNode(connected ? "Console online" : "Console offline"));
@@ -595,7 +601,7 @@ function alertUser(message) {
 }
 
 
-async function poll() {
+async function refreshRun() {
   try {
     const query = new URLSearchParams({ run: run?.id || "", events: eventCursor, logs: logCursor });
     const update = await request(`/api/run?${query}`);
@@ -619,12 +625,24 @@ async function poll() {
     if (run?.checkpoint && (changedRun || !previousRun?.checkpoint) && !$("chat").hidden
         && typeof refreshChatModels === "function") refreshChatModels();
     connected = true;
+    $("connection").removeAttribute("title");
   } catch (error) {
     connected = false;
     $("connection").title = error.message;
   }
   renderControls();
   renderOverview();
+}
+
+async function poll() {
+  if (!busy) {
+    runRequest = refreshRun();
+    try {
+      await runRequest;
+    } finally {
+      runRequest = undefined;
+    }
+  }
   if (viewingInferenceLog()) refreshInferenceLog();
   setTimeout(poll, 350);
 }
@@ -637,15 +655,18 @@ async function runAction() {
     requestAnimationFrame(() => form.reportValidity());
     return;
   }
+  const settings = stop ? {} : readSettings();
   busy = true;
   renderControls();
   alertUser("");
   try {
+    await runRequest;
     await request(stop ? "/api/stop" : "/api/run", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(stop ? {} : readSettings()),
+      body: JSON.stringify(settings),
     });
     if (!stop) location.hash = "overview";
+    await refreshRun();
   } catch (error) {
     alertUser(error.message);
   } finally {
@@ -674,6 +695,7 @@ async function initialize() {
     configureProfileFields();
     loadSettings(defaults);
     data = freshData(defaults);
+    alertUser("");
     for (const button of document.querySelectorAll(".run-button")) button.addEventListener("click", runAction);
     $("reset").addEventListener("click", () => {
       loadSettings(defaults);

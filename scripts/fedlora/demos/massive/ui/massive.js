@@ -12,7 +12,9 @@
     $("class-quality-legend"), $("class-quality-readout"));
   const progressChart = new TrainingChart($("class-progress-chart"), $("class-progress-empty"),
     $("class-progress-legend"), $("class-progress-readout"));
-  const state = { options: null, run: null, active: null, action: false, predicting: false };
+  const state = { options: null, run: null, active: null, action: false, predicting: false, connected: false };
+  let actionError = "";
+  let connectionError = "";
   const percent = (value) => Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
   const change = (value) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${(value * 100).toFixed(1)} pp` : "—";
   const post = (path, body, options = {}) => request(`/api/massive/${path}`, {
@@ -275,6 +277,7 @@
   }
 
   function render() {
+    showError(connectionError || actionError || state.run?.error || "");
     if (!state.options) return;
     const running = state.active === "massive";
     const stopping = state.run?.status === "stopping";
@@ -283,15 +286,15 @@
     const status = state.run?.status || "idle";
     setBadge($("class-run-status"), status[0].toUpperCase() + status.slice(1),
       running ? "running" : status === "completed" ? "good" : status === "failed" ? "bad" : "neutral");
-    start.disabled = !!state.active || state.action;
+    start.disabled = !state.connected || !!state.active || state.action;
     stop.hidden = !running;
-    stop.disabled = !!stopping || state.action;
+    stop.disabled = !state.connected || !!stopping || state.action;
     const notice = $("class-busy-note");
     const stopped = state.run?.status === "stopped";
     notice.hidden = (!state.active || running) && !stopped;
     notice.textContent = state.active && !running ? "Finish the active run to start this demo." : "MASSIVE run stopped.";
     $("class-export").hidden = state.run?.status !== "completed";
-    predictButton.disabled = !state.run?.base_ready || state.predicting;
+    predictButton.disabled = !state.connected || !state.run?.base_ready || state.predicting;
     $("class-predict-note").textContent = state.predicting ? "Comparing predictions…"
       : state.run?.checkpoint ? "The baseline and shared adapter are available."
       : state.run?.base_ready ? "The baseline is ready. Shared predictions appear after an adapter is saved."
@@ -310,11 +313,7 @@
     notice.hidden = !message;
   }
 
-  let polling = false;
-  async function poll() {
-    if (view.hidden) return;
-    if (polling) return;
-    polling = true;
+  async function refreshRun() {
     try {
       if (!state.options) {
         const options = await request("/api/massive/options");
@@ -333,6 +332,7 @@
       const changedRun = state.run?.id !== update.run?.id;
       if (changedRun) {
         reset();
+        actionError = "";
         if (update.run) loadSettings(update.run.settings);
       }
       state.run = update.run;
@@ -341,28 +341,39 @@
       state.eventCount += update.events.length;
       state.logCount += update.logs.length;
       state.logs.push(...update.logs);
-      if (update.run?.error) showError(update.run.error);
-      render();
+      state.connected = true;
+      connectionError = "";
     } catch (error) {
-      showError(error.message);
+      state.connected = false;
+      connectionError = error.message;
+    }
+    render();
+  }
+
+  let runRequest;
+  async function poll() {
+    if (view.hidden || state.action || runRequest) return;
+    runRequest = refreshRun();
+    try {
+      await runRequest;
     } finally {
-      polling = false;
+      runRequest = undefined;
     }
   }
 
   async function runAction(path, body) {
     state.action = true;
-    showError("");
+    actionError = "";
     render();
     try {
+      await runRequest;
       await post(path, body);
-      if (path === "run") state.active = "massive";
+      await refreshRun();
     } catch (error) {
-      showError(error.message);
+      actionError = error.message;
     } finally {
       state.action = false;
       render();
-      await poll();
     }
   }
 
@@ -409,7 +420,7 @@
     if (predictButton.disabled) return;
     state.predicting = true;
     const runId = state.run.id;
-    showError("");
+    actionError = "";
     render();
     try {
       const result = await post("predict", { text: $("class-text").value }, { signal: AbortSignal.timeout(90000) });
@@ -419,7 +430,7 @@
         panel.hidden = false;
       }
     } catch (error) {
-      showError(error.message);
+      if (state.run?.id === runId) actionError = error.message;
     } finally {
       state.predicting = false;
       render();

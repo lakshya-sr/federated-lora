@@ -217,9 +217,11 @@ class RunManager:
             run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:6]
             directory = (output if output is not None else self.output) / run_id
             directory.mkdir(parents=True)
-            self.run = self.runs[workload] = Run(run_id, directory, settings, workload)
-            self.thread = Thread(target=execute, args=(self.run,), daemon=True)
-            self.thread.start()
+            run = Run(run_id, directory, settings, workload)
+            thread = Thread(target=execute, args=(run,), daemon=True)
+            thread.start()
+            self.run = self.runs[workload] = run
+            self.thread = thread
 
     def cancel(self, workload: str | None = None) -> None:
         with self.lock:

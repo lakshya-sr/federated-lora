@@ -6,6 +6,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from time import monotonic, sleep
+from unittest.mock import patch
 
 from fedlora import fixture
 from fedlora.distributed.client import run
@@ -78,6 +79,16 @@ class ClientWebTests(unittest.TestCase):
         task = Pending(profile.client_id, job, monotonic())
         key, = self.mailbox.dispatch([task])
         return {key: task}
+
+    def test_invalid_local_path_leaves_the_previous_settings_available(self):
+        with patch("pathlib.Path.expanduser", side_effect=RuntimeError("Could not determine home directory.")):
+            status, state = self.request("/api/start", {"train_file": "~unknown/train.jsonl", "rank": 4})
+        self.assertEqual(status, 400)
+        self.assertIn("train file", state["error"])
+        _, state = self.request()
+        self.assertEqual(state["settings"]["train_file"], "")
+        self.assertEqual(state["settings"]["rank"], 2)
+        self.assertEqual(state["status"], "idle")
 
     def test_controls_a_fixture_job_and_shows_upload_acknowledgement(self):
         status, page = self.request("/")

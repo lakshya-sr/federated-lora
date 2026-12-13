@@ -87,10 +87,14 @@ class ClientControl:
         with self.lock:
             if self.stop_event is not None:
                 raise RuntimeError("A client run is already active.")
-            self.settings = settings_from(self.settings, payload)
-            options = vars(self.args) | self.settings
+            settings = settings_from(self.settings, payload)
+            options = vars(self.args) | settings
             for key in ("train_file", "llama_bundle"):
-                options[key] = Path(options[key]).expanduser() if options[key] else None
+                try:
+                    options[key] = Path(options[key]).expanduser() if options[key] else None
+                except RuntimeError as error:
+                    raise ValueError(f"Could not expand {key.replace('_', ' ')}: {error}") from error
+            self.settings = settings
             self.events.clear()
             self.state = {"status": "connecting", "progress": None, "uploads": 0, "model": None, "error": None}
             stop = Event()

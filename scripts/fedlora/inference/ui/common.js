@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 
 const methods = {
   compact: "Compact SVD", dense: "Dense SVD", fedit: "FedIT", "fedit-padded": "Padded FedIT",
-  "ffa-lora": "FFA-LoRA", flora: "FLoRA", flexlora: "FlexLoRA",
+  "ffa-lora": "FFA-LoRA", flora: "FLoRA", flexlora: "FlexLoRA", auto: "Auto",
 };
 
 function make(tag, className, text) {

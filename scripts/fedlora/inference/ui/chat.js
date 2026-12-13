@@ -177,17 +177,25 @@ function chatPayload(model, prompt) {
 }
 
 async function readChatStream(response, update) {
-  if (!response.ok) throw new Error((await response.json()).error || "The model request failed.");
+  const contentType = response.headers.get("Content-Type") || "";
+  if (!response.ok || !contentType.includes("application/x-ndjson")) {
+    const body = contentType.includes("application/json") ? await response.json() : {};
+    throw new Error(body.error || `Model request failed (HTTP ${response.status}).`);
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    pending += decoder.decode(value, { stream: true });
-    const lines = pending.split("\n");
-    pending = lines.pop();
-    for (const line of lines) update(JSON.parse(line));
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const line of lines) update(JSON.parse(line));
+    }
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -215,6 +223,7 @@ async function sendChat(event) {
 
   let answer = "";
   let completed = false;
+  let stopped = false;
   try {
     const response = await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: chatController.signal,
@@ -244,6 +253,7 @@ async function sendChat(event) {
     if (!completed) throw new Error("The response ended before generation finished.");
   } catch (error) {
     if (error.name === "AbortError") {
+      stopped = true;
       if (!answer) assistant.text.textContent = "Response stopped.";
       assistant.stats.textContent = "Stopped";
     } else {
@@ -252,7 +262,11 @@ async function sendChat(event) {
       chatError(error.message);
     }
   } finally {
-    if (answer.trim()) chatHistory.push({ role: "user", text: prompt }, { role: "assistant", text: answer.trim().slice(0, 3000) });
+    assistant.text.classList.remove("pending");
+    if ((completed || stopped) && answer.trim()) {
+      chatHistory.push({ role: "user", text: prompt }, { role: "assistant", text: answer.trim().slice(0, 3000) });
+    }
+    chatController.abort();
     chatController = null;
     chatControls();
     scrollChat();
