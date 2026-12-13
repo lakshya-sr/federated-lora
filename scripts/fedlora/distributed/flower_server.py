@@ -14,7 +14,7 @@ from flwr.serverapp import Grid, ServerApp
 
 from ..adapters import Adapter
 from ..backends import get_backend
-from ..aggregation import FIXED_RANK_METHODS
+from ..aggregation import FIXED_RANK_METHODS, FLOWER_METHODS, ROUND_METHODS
 from ..checkpoint import TEXT_MODELS, ModelConfig, save_checkpoint
 from ..demos.llama import MODEL as LLAMA_MODEL
 from ..influence import BackgroundDiagnostics
@@ -41,23 +41,12 @@ def main(grid: Grid, context: Context) -> None:
         raise ValueError(f"{model} requires the fp32 precision profile")
     method = str(options["method"])
     transport = str(options["transport-mode"])
+    if method not in FLOWER_METHODS:
+        raise ValueError(f"unknown aggregation method: {method}")
     if transport not in ("trace", "live"):
         raise ValueError("transport-mode must be trace or live")
-    config_type = DemoRunConfig if demo else RunConfig
-    config = config_type(
-        seed=int(options["seed"]),
-        ticks=int(options["ticks"]),
-        method=method,
-        outages=str(options["outages"]),
-        dropout_rate=float(options["dropout-rate"]),
-        global_rank=8 if method in FIXED_RANK_METHODS else 16,
-        buffer_size=int(options["buffer-size"]),
-        max_age=int(options["max-staleness"]),
-        max_wait=int(options.get("buffer-wait-ticks", 1)),
-        example_cap=int(options["example-cap"]),
-        clip_norm=float(options["clip-norm"]),
-        staleness_power=float(options["staleness-power"]),
-    )
+    if transport == "live" and method in ROUND_METHODS:
+        raise ValueError("buffered transport requires a versioned SVD aggregation method")
     with ExitStack() as stack:
         save_commit = None
         if llama:
@@ -72,14 +61,14 @@ def main(grid: Grid, context: Context) -> None:
                 open_publisher(source, bundle, output, Path(converter) if converter else None)
             )
             save_commit = publisher.submit
-        _run(grid, options, model, demo, precision_profile, transport, config, emit, save_commit)
+        _run(grid, options, model, demo, precision_profile, transport, method, emit, save_commit)
 
 
-def _run(grid, options, model, demo, precision_profile, transport, config, emit, save_commit):
-    method = config.method
+def _run(grid, options, model, demo, precision_profile, transport, requested_method, emit, save_commit):
+    seed = int(options["seed"])
     backend = get_backend(
         model,
-        config.seed,
+        seed,
         dataset_dir=str(options["dataset-dir"]),
         max_length=int(options["max-length"]),
         eval_max_examples=int(options["eval-max-examples"]),
@@ -95,15 +84,58 @@ def _run(grid, options, model, demo, precision_profile, transport, config, emit,
             raise ValueError(f"the prepared split expects {len(counts)} Flower nodes, got {len(nodes)}")
     else:
         counts = tuple(islice(cycle(counts), len(nodes)))
+    fixed_rank = 8 if requested_method in FIXED_RANK_METHODS else None
     profiles = device_profiles(
-        fixed_rank=config.fixed_rank,
+        fixed_rank=fixed_rank,
         counts=counts,
         precision_profile=precision_profile,
     )
     profiles = configure_devices(
         profiles, str(options.get("device-ranks", "")), str(options.get("device-steps", "")),
-        str(options.get("device-delays", "")), fixed_rank=config.fixed_rank,
+        str(options.get("device-delays", "")), fixed_rank=fixed_rank,
     )
+    automatic = requested_method == "auto"
+    method = requested_method
+    if automatic:
+        if transport == "live":
+            method, reason = "compact", "live-versioned-replies"
+        elif all(profile.rank == 8 for profile in profiles):
+            method, reason = "fedit", "rank-8-roster"
+        else:
+            method, reason = "flexlora", "ranks-outside-fixed-rank-8"
+
+    config_type = DemoRunConfig if demo else RunConfig
+    config = config_type(
+        seed=seed,
+        ticks=int(options["ticks"]),
+        method=method,
+        outages=str(options["outages"]),
+        dropout_rate=float(options["dropout-rate"]),
+        global_rank=8 if method in FIXED_RANK_METHODS else 16,
+        buffer_size=int(options["buffer-size"]),
+        max_age=int(options["max-staleness"]),
+        max_wait=int(options.get("buffer-wait-ticks", 1)),
+        example_cap=int(options["example-cap"]),
+        clip_norm=float(options["clip-norm"]),
+        staleness_power=float(options["staleness-power"]),
+    )
+    output_lock = Lock()
+
+    def print_row(row: dict) -> None:
+        line = json.dumps(row, sort_keys=True)
+        with output_lock:
+            print(line, flush=True)
+
+    if automatic:
+        selection = {
+            "event": "aggregation-selection", "requested_method": requested_method,
+            "selected_method": method, "transport": transport, "reason": reason,
+            "configured_ranks": [profile.rank for profile in profiles],
+        }
+        print_row(selection)
+        if emit is not None:
+            emit(selection)
+
     roster = dict(zip(nodes, profiles, strict=True))
     if emit is not None:
         emit({"event": "roster", "profiles": [asdict(profile) for profile in profiles]})
@@ -156,13 +188,6 @@ def _run(grid, options, model, demo, precision_profile, transport, config, emit,
                 method, version, dolly=bool(options["dataset-dir"]),
             ), adapter)
 
-    output_lock = Lock()
-
-    def print_row(row: dict) -> None:
-        line = json.dumps(row, sort_keys=True)
-        with output_lock:
-            print(line, flush=True)
-
     checkpoint = save_final if checkpoint_path and model in TEXT_MODELS else None
     version = 0
     background = BackgroundDiagnostics(emit or print_row, (p.client_id for p in profiles)) if demo else nullcontext()
@@ -175,7 +200,7 @@ def _run(grid, options, model, demo, precision_profile, transport, config, emit,
             )
             rows = run_live(
                 grid, config, settings, roster, initial, backend.evaluate, measure=measure, emit=emit,
-                save_final=checkpoint, save_commit=save_commit, diagnostics=diagnostics,
+                save_final=checkpoint, save_commit=save_commit, diagnostics=diagnostics, adaptive_svd=automatic,
             )
         else:
             rows = simulate(

@@ -22,7 +22,8 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 
 ## Verified state
 
-- **Regression suite.** All 52 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. Coverage includes TCP uploads through the client UI and the dedicated MASSIVE dashboard routes and assets. [Regression log](outputs/stability/massive-dashboard-update/tests.log)
+- **Regression suite.** All 54 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. Coverage includes Flower Auto, TCP uploads through the client UI, and the dedicated MASSIVE dashboard routes and assets. [Regression log](outputs/flower-auto/regression.log)
+- **Flower Auto.** Real five-node trace runs matched explicit FedIT and FlexLoRA controls on final fixture error, accepted cohorts, and uploaded bytes. The live dashboard run on the synthetic GPT-Neo workload committed first with Dense SVD and then twice with Compact SVD. The two later commits accepted stale replies with the existing discounts. [Fixture results](outputs/flower-auto/results.json) · [Dashboard verification](outputs/flower-auto/browser/browser-check.json)
 - **MASSIVE dashboard.** Headless Chrome stopped an active run, then completed a three-client, one-round run from cached assets. The server saved adapter version 1, the exported results covered all 2,974 official test examples and three local-only controls, and the browser displayed baseline and shared-adapter predictions. The built Python wheel includes the dedicated dashboard assets. [Results](outputs/stability/massive-dashboard-update/results.json) · [Events](outputs/stability/massive-dashboard-update/events.jsonl)
 - **Pretrained LLaMA clients.** The FP32 `stories-llama` profile trains Q and V LoRA factors on a frozen pretrained TinyStories LLaMA 15M. TCP and Flower publish NPZ and GGUF adapters directly from NumPy. The two-client TCP benchmark on an Intel Core i3-3217U used a prepared base bundle, two rank-8 clients, two local steps, and two FedIT rounds. Median time to the final adapter fell from 20.41 s with a converter subprocess per version to 9.97 s with a shared process and 4.95 s with the direct writer. The final GGUF write took 17 ms from aggregation start. Both adapter versions matched the reference byte for byte and loaded in llama.cpp. [Direct exporter benchmark](outputs/application-profile/DIRECT_GGUF.md)
 - **LLaMA TCP client profile.** In three loopback runs with the same rank-8, two-step workload, median launch to first acknowledged upload was 2.46 s across six client processes. CLI imports and Dolly shard parsing took about 1.00 s combined. The isolated two-step job took 0.514 s, with about 56% in the transformer and 41% in vocabulary projection, softmax, and loss. Loopback upload RPCs took 2–3 ms. Median client peak RSS was 155 MiB. [Client profile and samples](outputs/client-profile/README.md)
@@ -82,6 +83,32 @@ the upstream source checkout only when you need to inspect or change Flower.
 ```sh
 git submodule update --init flower
 ```
+
+#### Automatic aggregation in Flower
+
+Set `method="auto"` in Flower's run configuration or choose **Auto** under
+**Run settings → Aggregation policy** in the dashboard. For a five-client
+fixture run in trace mode, use:
+
+```sh
+flwr run ./scripts --stream \
+  --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0" \
+  --run-config 'model="fixture" method="auto" transport-mode="trace" device-ranks="8,8,8,8,8"'
+```
+
+In trace mode Auto chooses FedIT when the full roster uses rank 8 and
+FlexLoRA for other rank layouts. The selection stays fixed through the run,
+including rounds with missing replies. Live mode uses buffered, versioned
+SVD. At each commit it uses Compact SVD for a layer when its stacked rank
+is below two-thirds of the smaller layer dimension, and Dense SVD otherwise.
+Both solvers use the same accepted replies, clipping, and staleness discounts.
+The cutoff is a heuristic based on [single-threaded CPU measurements](outputs/flower-auto/svd-cutoff.json).
+
+For live mode, set `transport-mode="live" outages="none"` in the run config.
+The `aggregation-selection` event gives the chosen method, configured ranks,
+and reason. Live commits include `svd_solver_layers`, `accepted_ranks`, and
+`aggregation_seconds`. The dashboard shows the selected method and the
+latest commit's solvers. `compact` remains the default.
 
 #### Open the training console
 

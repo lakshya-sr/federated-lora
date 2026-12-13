@@ -19,6 +19,7 @@ class Merge:
     replies: Sequence[Reply]
     config: RunConfig
     policy_log: dict[int, dict[str, float]] | None = None
+    adaptive_solvers: dict[str, int] | None = None
 
     def weighted_clients(self) -> list[tuple[float, Adapter]]:
         total = sum(reply.job.profile.examples for reply in self.replies)

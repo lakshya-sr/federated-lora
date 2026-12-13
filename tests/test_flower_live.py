@@ -1,7 +1,13 @@
 import unittest
+from contextlib import redirect_stdout
 from importlib.util import find_spec
+from io import StringIO
+from pathlib import Path
+from tomllib import loads
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import numpy as np
 
 from fedlora import fixture
 from fedlora.influence import BackgroundDiagnostics
@@ -11,7 +17,7 @@ from fedlora.simulation import DemoRunConfig, Job, RunConfig
 
 @unittest.skipUnless(find_spec("flwr"), "requires Flower")
 class LiveTransportTests(unittest.TestCase):
-    def _run(self, *, ticks=1, max_age=2, save_final=None, diagnostics=None):
+    def _run(self, *, ticks=1, max_age=2, save_final=None, diagnostics=None, adaptive_svd=False, method="compact"):
         from flwr.app import ConfigRecord, RecordDict
         from flwr.supercore.task_identity import TaskIdentity
 
@@ -69,13 +75,13 @@ class LiveTransportTests(unittest.TestCase):
             now += seconds
 
         config_type = DemoRunConfig if diagnostics is not None else RunConfig
-        config = config_type(ticks=ticks, max_age=max_age)
+        config = config_type(ticks=ticks, max_age=max_age, method=method)
         with patch.multiple(TaskIdentity, _run_id=1, _task_id=2, _node_id=3):
             return list(run_live(
                 FakeGrid(), config, LiveSettings(reply_timeout=1.3, buffer_wait=0.2), profiles,
                 initial, lambda adapter: fixture.evaluate(adapter, 17),
                 clock=lambda: now, pause=pause, save_final=save_final,
-                diagnostics=diagnostics,
+                diagnostics=diagnostics, adaptive_svd=adaptive_svd,
             ))
 
     def test_late_reply_is_discounted_and_missing_client_times_out(self):
@@ -111,6 +117,32 @@ class LiveTransportTests(unittest.TestCase):
         self.assertEqual(version, rows[-1]["version"])
         self.assertEqual(fixture.evaluate(adapter, 17)["fixture_mse"], rows[-1]["fixture_mse"])
 
+    def test_adaptive_solver_routes_each_commit_and_preserves_the_weighted_update(self):
+        saved = {}
+
+        def run(label, **options):
+            rows = self._run(save_final=lambda _, adapter: saved.update({label: adapter}), **options)
+            return [row for row in rows if row["event"] == "commit"]
+
+        # The first stacked rank is 80, above the cutoff while still below 108.
+        with patch.object(fixture, "WIDTH", 108):
+            automatic = run("auto", adaptive_svd=True)
+            compact = run("compact")
+            dense = run("dense", method="dense")
+        self.assertEqual([row["svd_solver_layers"] for row in automatic], [{"dense": 1}, {"compact": 1}])
+        self.assertEqual([row["accepted_ranks"] for row in automatic], [{0: 16, 1: 8, 2: 8}, {4: 2}])
+        for auto, old in zip(automatic, compact, strict=True):
+            self.assertEqual(auto["accepted_ages"], old["accepted_ages"])
+            for client in auto["accepted_ages"]:
+                self.assertEqual(auto["update_policy"][client]["staleness_factor"],
+                                 old["update_policy"][client]["staleness_factor"])
+            self.assertGreater(auto["aggregation_seconds"], 0)
+        self.assertEqual(automatic[-1]["accepted_ages"], dense[-1]["accepted_ages"])
+        auto = saved["auto"]["projection"]
+        for label in ("compact", "dense"):
+            other = saved[label]["projection"]
+            np.testing.assert_allclose(auto.b @ auto.a, other.b @ other.a, atol=1e-7, rtol=1e-5)
+
     def test_demo_reports_deferred_version_zero_validation(self):
         events = []
         with BackgroundDiagnostics(events.append, range(5)) as diagnostics:
@@ -121,3 +153,21 @@ class LiveTransportTests(unittest.TestCase):
             **fixture.evaluate(fixture.initial_adapter(17, 16), 17),
         }])
         self.assertAlmostEqual(rows[-1]["fixture_mse"], self._run()[-1]["fixture_mse"])
+
+    def test_auto_trace_resolves_from_the_configured_roster_before_scheduling(self):
+        from fedlora.distributed.flower_server import main
+
+        project = Path(__file__).resolve().parents[1] / "scripts" / "pyproject.toml"
+        defaults = loads(project.read_text())["tool"]["flwr"]["app"]["config"]
+        grid = SimpleNamespace(get_node_ids=lambda: [11, 9, 10])
+        for ranks, selected, rank in (("", "flexlora", 16), ("8,8,8", "fedit", 8), ("4,4,4", "flexlora", 16)):
+            context = SimpleNamespace(run_config=defaults | {"method": "auto", "device-ranks": ranks})
+            with self.subTest(ranks=ranks), redirect_stdout(StringIO()), patch(
+                "fedlora.distributed.flower_server.simulate", return_value=[],
+            ) as simulate_run:
+                main(grid, context)
+                (config, initial, _, _), settings = simulate_run.call_args
+                self.assertEqual(config.method, selected)
+                self.assertEqual(initial["projection"].rank, rank)
+                actual_ranks = [profile.rank for profile in settings["profiles"]]
+                self.assertEqual(actual_ranks, list(map(int, ranks.split(","))) if ranks else [16, 8, 8])

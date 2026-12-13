@@ -8,7 +8,7 @@ Use these task IDs with the handoff in [STATE.md](STATE.md). Statuses reflect ve
 | `DEVICE-01` | Verify the native Termux client on ARM64 Android | Pending a native Tokenizers build and a physical phone on the server's LAN |
 | `RELEASE-01` | Verify release builds and evaluate an Android APK | Linux ARM64 smoke test recorded under QEMU. Native Termux is the prerequisite for the APK |
 | `PERF-01` | Profile startup, training, and adapter publication | GPT-Neo cold-start changes verified on TCP and Flower. LLaMA profiling and exporter changes verified on TCP loopback |
-| `FED-01` | Compare synchronous and buffered compact SVD under identical workloads | Ready |
+| `FED-01` | Validate Flower Auto and compare synchronous and buffered scheduling | Auto verified in trace and live modes. Matched workload comparison remains open |
 | `EVAL-01` | Extend the dropout sweep to complete holdouts | Ready after choosing a runtime budget |
 
 ## CLIENT-01 · NumPy LoRA and GGUF inference
@@ -36,6 +36,10 @@ Deferring version-0 validation reduced median time to first commit for the GPT-N
 For `stories-llama`, the direct exporter reduced median final-adapter availability to 4.95 s in the matched two-round TCP benchmark on an Intel Core i3-3217U. Server startup, client registration, and model setup accounted for about 3.2 s before the first dispatch. Client launch to first acknowledged upload took a median of 2.46 s. The isolated warm two-step job took 0.514 s, with roughly 41% in vocabulary projection, softmax, and loss. The loopback client profile used source Python. Packaged-client and physical-device timings are still open. [Server benchmark](outputs/application-profile/DIRECT_GGUF.md) · [Client profile](outputs/client-profile/README.md)
 
 ## FED-01 · Scheduling versus aggregation
+
+Flower Auto matched explicit FedIT and FlexLoRA in real five-client fixture runs, including 30% seeded upload loss in the mixed-rank case. The selected methods produced the same final fixture error, accepted cohorts, and upload bytes as the explicit controls. [Run settings](STATE.md#automatic-aggregation-in-flower) · [Fixture results](outputs/flower-auto/results.json)
+
+The dashboard's live synthetic GPT-Neo workload selected Dense SVD on the first commit and Compact SVD on the next two. Both later commits accepted delayed updates and applied staleness discounts. [Browser verification](outputs/flower-auto/browser/browser-check.json)
 
 Compare synchronous and buffered compact SVD using the same Dolly splits, model, ranks, supervised-token budget, clipping, example caps, and dropout traces. Match the evaluation schedule and report global and worst-client perplexity, accepted uploads, adapter versions, and time to a shared loss target. Use the [matched study](outputs/matched-fp32/results.md) as the baseline. Recreate it with the [matched study runner](STATE.md#reproduce-the-matched-full-holdout-study). Keep independent solver changes separate from scheduling changes so the comparison is interpretable.
 

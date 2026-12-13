@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 from uuid import uuid4
 
-from .aggregation import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS
+from .aggregation import FIXED_RANK_METHODS, FLOWER_METHODS, ROUND_METHODS
 from .demos.massive import console as massive_demo
 from .demos.processes import terminate
 from .inference.http import CHAT_LOG, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
@@ -73,7 +73,7 @@ def validate_settings(request: dict, root: Path) -> dict:
         raise ValueError("Send a JSON object containing supported training settings.")
     settings = DEFAULTS | request
     for key, choices in (
-        ("model", MODELS), ("method", FEDERATED_METHODS), ("transport-mode", ("trace", "live")),
+        ("model", MODELS), ("method", FLOWER_METHODS), ("transport-mode", ("trace", "live")),
         ("outages", OUTAGE_PATTERNS), ("precision-profile", PRECISION_PROFILES),
     ):
         if settings[key] not in choices:
@@ -106,7 +106,7 @@ def validate_settings(request: dict, root: Path) -> dict:
     if model == "fixture" and settings["precision-profile"] != "fp32":
         raise ValueError("Choose a language model to use FP16 or mixed precision.")
     if transport == "live" and method in ROUND_METHODS:
-        raise ValueError("Live arrivals require compact or dense SVD.")
+        raise ValueError("Live arrivals require Auto, Compact SVD, or Dense SVD.")
     if transport == "live" and settings["outages"] != "none":
         raise ValueError("Seeded outages are available in trace mode. Live arrivals use actual timeouts.")
     dataset = settings["dataset-dir"]

@@ -29,6 +29,7 @@ def run_live(
     clock: Callable[[], float] = monotonic,
     pause: Callable[[float], None] = sleep,
     diagnostics: BackgroundDiagnostics | None = None,
+    adaptive_svd: bool = False,
 ) -> Iterator[dict]:
     def dispatch(tasks: Sequence[Pending]) -> list[str]:
         return list(grid.push_messages([
@@ -57,5 +58,5 @@ def run_live(
     yield from run_buffered(
         config, settings, nodes, initial, evaluate, dispatch=dispatch, collect=collect,
         measure=measure, emit=emit, save_final=save_final, save_commit=save_commit, clock=clock, pause=pause,
-        diagnostics=diagnostics,
+        diagnostics=diagnostics, adaptive_svd=adaptive_svd,
     )

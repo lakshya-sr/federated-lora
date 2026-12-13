@@ -62,6 +62,7 @@ def run_buffered(
     pause: Callable[[float], None] = sleep,
     evaluate_on_commit: bool = False,
     diagnostics: BackgroundDiagnostics | None = None,
+    adaptive_svd: bool = False,
 ) -> Iterator[dict]:
     if config.synchronous:
         raise ValueError("buffered transport requires a versioned SVD aggregation method")
@@ -119,9 +120,10 @@ def run_buffered(
         done = not pending and all(count >= config.ticks for count in attempts.values())
         policy_log: dict[int, dict[str, float]] = {}
         measurement = CommitMeasurement() if measure else None
+        routing = {} if adaptive_svd else None
         accepted = buffer.commit(
             now, force=done, policy_log=policy_log, measurement=measurement, emit=emit,
-            defer_influence=diagnostics is not None,
+            defer_influence=diagnostics is not None, routing=routing,
         )
         if accepted:
             if save_commit is not None:
@@ -129,6 +131,7 @@ def run_buffered(
             yield {
                 "event": "commit", "version": buffer.version, "accepted_ages": accepted,
                 "update_policy": policy_log,
+                **(routing or {}),
                 **(measurement.published_record(influence) if measurement is not None else {}),
                 **(evaluate(buffer.current) if evaluate_on_commit and diagnostics is None else {}),
             }

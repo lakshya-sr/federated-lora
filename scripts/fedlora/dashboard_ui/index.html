@@ -185,7 +185,7 @@
                 <article class="card settings-card">
                   <header class="panel-header"><div><h2>Aggregation policy</h2><p>Server merge, buffering, and client influence</p></div></header>
                   <div class="fields">
-                    <label class="wide">Method<select name="method"><option value="compact">Compact SVD</option><option value="dense">Dense SVD</option><option value="fedit">FedIT</option><option value="fedit-padded">Padded FedIT</option><option value="ffa-lora">FFA-LoRA</option><option value="flora">FLoRA</option><option value="flexlora">FlexLoRA</option></select></label>
+                    <label class="wide">Method<select name="method"><option value="compact">Compact SVD</option><option value="auto">Auto</option><option value="dense">Dense SVD</option><option value="fedit">FedIT</option><option value="fedit-padded">Padded FedIT</option><option value="ffa-lora">FFA-LoRA</option><option value="flora">FLoRA</option><option value="flexlora">FlexLoRA</option></select></label>
                     <label data-buffered>Buffer size<input name="buffer-size" type="number" min="1" max="5" step="1" required></label>
                     <label data-buffered>Max staleness (versions)<input name="max-staleness" type="number" min="0" max="100" step="1" required></label>
                     <label data-buffered data-trace>Buffer wait (ticks)<input name="buffer-wait-ticks" type="number" min="0" max="100" step="1" required></label>

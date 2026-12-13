@@ -14,6 +14,7 @@ METHODS = {
     "compact": Method(compact_svd.aggregate, synchronous=False),
 }
 FEDERATED_METHODS = tuple(METHODS)
+FLOWER_METHODS = (*FEDERATED_METHODS, "auto")
 ROUND_METHODS = tuple(name for name, method in METHODS.items() if method.synchronous)
 BUFFERED_METHODS = tuple(name for name, method in METHODS.items() if not method.synchronous)
 FIXED_RANK_METHODS = tuple(name for name, method in METHODS.items() if method.fixed_rank)

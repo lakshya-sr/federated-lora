@@ -9,7 +9,7 @@ const deviceName = (id) => `Device ${clientNumber(id)}`;
 const modeName = (settings) => settings["transport-mode"] === "live" ? "Live arrivals" : "Seeded trace";
 const running = () => ["starting", "running", "stopping"].includes(run?.status);
 const fixed = (method) => ["fedit", "ffa-lora"].includes(method);
-const buffered = (method) => ["compact", "dense"].includes(method);
+const buffered = (method, live) => ["compact", "dense"].includes(method) || (live && method === "auto");
 const titleCase = (word) => word[0].toUpperCase() + word.slice(1);
 const compactNumber = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
 const precision = (settings, index) => settings["precision-profile"] === "mixed"
@@ -47,7 +47,7 @@ function freshData(settings) {
       progress: 0, status: "Ready", tone: "neutral", upload: null, uploadedAttempt: -1, perplexity: null,
     })),
     buffer: new Map(), points: new Map(), feed: [], version: null, metricVersion: -1, merging: null,
-    commit: null, attempts: 0, failures: 0, bytes: 0, entries: 0,
+    commit: null, selection: null, attempts: 0, failures: 0, bytes: 0, entries: 0,
   };
 }
 
@@ -73,6 +73,14 @@ function recordActivity(event, title, detail, tone = "", icon = "·") {
   data.entries += 1;
 }
 
+function aggregationLabel(settings, commit) {
+  if (settings.method !== "auto") return methods[settings.method];
+  if (!data.selection) return "Auto";
+  if (data.selection.transport === "trace") return `Auto · ${methods[data.selection.selected_method]}`;
+  const solvers = Object.keys(commit?.svd_solver_layers || {}).sort().map((solver) => methods[solver]);
+  return `Auto · ${solvers.join(" + ") || "Buffered SVD"}`;
+}
+
 function updateDevice(device, event, label, tone) {
   if (event.attempt >= device.attempt) {
     if (event.attempt > device.attempt) device.progress = 0;
@@ -89,6 +97,15 @@ function receive(event) {
   if (event.event === "roster") {
     for (const profile of event.profiles) Object.assign(data.devices[profile.client_id], profile);
     recordActivity(event, "Flower devices registered", "5 simulated clients ready", "good", "⊞");
+  }
+  if (event.event === "aggregation-selection") {
+    data.selection = event;
+    const reasons = {
+      "rank-8-roster": "Every device uses rank 8",
+      "ranks-outside-fixed-rank-8": "The roster includes ranks other than 8",
+      "live-versioned-replies": "SVD solver chosen per layer at each commit",
+    };
+    recordActivity(event, aggregationLabel(run.settings), reasons[event.reason], "info");
   }
   if (event.event === "dispatch") {
     data.attempts += 1;
@@ -223,8 +240,8 @@ function loadSettings(settings) {
 function syncSettings(event) {
   const model = field("model").value;
   const live = field("transport-mode").value === "live";
-  if (live && !buffered(field("method").value)) field("method").value = "compact";
-  for (const option of field("method").options) option.disabled = live && !buffered(option.value);
+  if (live && !buffered(field("method").value, live)) field("method").value = "compact";
+  for (const option of field("method").options) option.disabled = live && !buffered(option.value, live);
   const method = field("method").value;
   if (model === "fixture") field("precision-profile").value = "fp32";
   const showDataset = model === "tinystories";
@@ -239,7 +256,7 @@ function syncSettings(event) {
   for (const label of form.querySelectorAll("[data-trace], [data-live], [data-buffered], [data-lm]")) {
     label.hidden = (label.hasAttribute("data-trace") && live)
       || (label.hasAttribute("data-live") && !live)
-      || (label.hasAttribute("data-buffered") && !buffered(method))
+      || (label.hasAttribute("data-buffered") && !buffered(method, live))
       || (label.hasAttribute("data-lm") && model === "fixture");
     for (const input of label.querySelectorAll("input, select")) {
       input.disabled = label.hidden || (input.name === "dropout-rate" && field("outages").value === "none");
@@ -250,14 +267,15 @@ function syncSettings(event) {
     if (fixed(method)) rank.value = 8;
     else if (rank.disabled && event?.target.name === "method") rank.value = defaults["device-ranks"][i];
     rank.disabled = fixed(method);
-    field(`delay-${i}`).disabled = !buffered(method);
+    field(`delay-${i}`).disabled = !buffered(method, live);
   }
   $("transport-note").textContent = live
     ? "Uses actual reply arrivals and timeouts. Ticks set the maximum attempts per device."
     : "Runs real client training against a reproducible outage and delay schedule.";
   $("profile-note").textContent = fixed(method)
     ? "This method uses fixed rank 8 and synchronous rounds."
-    : !buffered(method) ? "This method uses synchronous rounds. Device reply delays do not apply."
+    : method === "auto" && !live ? "Auto uses FedIT when every device has rank 8 and FlexLoRA for other rank layouts."
+      : !buffered(method, live) ? "This method uses synchronous rounds. Device reply delays do not apply."
       : live ? "Reply delay equals this multiplier times the reply delay unit."
         : "Reply delay is measured in logical ticks and also drives capability-correlated outages.";
 }
@@ -333,9 +351,10 @@ function emptyFeed() {
 function renderAggregation(settings) {
   const merging = running() ? data.merging : null;
   const cohort = merging || data.commit;
-  $("aggregation-method").textContent = methods[settings.method];
-  $("buffer-label").textContent = buffered(settings.method) ? "Buffered updates" : "Pending round updates";
-  $("buffer-value").textContent = buffered(settings.method) ? `${data.buffer.size} / ${settings["buffer-size"]}` : data.buffer.size;
+  const usesBuffer = buffered(settings.method, settings["transport-mode"] === "live");
+  $("aggregation-method").textContent = aggregationLabel(settings, data.commit);
+  $("buffer-label").textContent = usesBuffer ? "Buffered updates" : "Pending round updates";
+  $("buffer-value").textContent = usesBuffer ? `${data.buffer.size} / ${settings["buffer-size"]}` : data.buffer.size;
   $("merge-time").textContent = duration(data.commit?.aggregation_seconds);
   $("gini").textContent = shortNumber(data.commit?.influence_gini);
   $("cohort-label").textContent = merging ? `Merging v${cohort.version}` : cohort ? `Latest commit · v${cohort.version}` : "Latest commit";
@@ -359,7 +378,7 @@ function renderMerge() {
   const commit = data.commit;
   if (!commit) return;
   $("commit-title").textContent = `Merge details · v${commit.version}`;
-  $("commit-description").textContent = `${methods[run.settings.method]} · ${Object.keys(commit.accepted_ages).length} client updates`;
+  $("commit-description").textContent = `${aggregationLabel(run.settings, commit)} · ${Object.keys(commit.accepted_ages).length} client updates`;
   const rows = Object.entries(commit.accepted_ages).map(([id, age]) => {
     const values = commit.update_policy?.[id] || {};
     const row = make("tr");

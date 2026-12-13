@@ -34,6 +34,9 @@ Open the [training console](http://127.0.0.1:8765) and choose **Fixture smoke
 test**. For a pinned Linux x86-64 environment, follow the
 [CPU setup guide](AGENTS.md#reproduce-the-cpu-demo-environment).
 
+Choose **Auto** under **Run settings → Aggregation policy** to let Flower
+select a method from the roster and execution mode. [Flower CLI and routing rules](STATE.md#automatic-aggregation-in-flower)
+
 ### Run MASSIVE intent classification
 
 Install the training dependencies, then run BERT-Tiny on Amazon MASSIVE.

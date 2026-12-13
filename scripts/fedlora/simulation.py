@@ -117,17 +117,21 @@ def apply_updates(
     config: RunConfig,
     *,
     policy_log: dict[int, dict[str, float]] | None = None,
+    adaptive_solvers: dict[str, int] | None = None,
 ) -> Adapter:
-    return METHODS[config.method].aggregate(Merge(current, version, replies, config, policy_log))
+    return METHODS[config.method].aggregate(Merge(current, version, replies, config, policy_log, adaptive_solvers))
 
 
 def _leave_one_out(
     previous: Adapter, published: Adapter, version: int, replies: list[Reply], config: RunConfig,
+    *, adaptive_svd: bool = False,
 ) -> dict[int, float]:
     omitted = {}
     for index, reply in enumerate(replies):
         retained = replies[:index] + replies[index + 1:]
-        counterfactual = apply_updates(previous, version, retained, config) if retained else previous
+        counterfactual = apply_updates(
+            previous, version, retained, config, adaptive_solvers={} if adaptive_svd else None,
+        ) if retained else previous
         omitted[reply.job.profile.client_id] = adapter_distance(published, counterfactual)
     return omitted
 
@@ -172,6 +176,7 @@ class UpdateBuffer:
         measurement: CommitMeasurement | None = None,
         emit: EventSink | None = None,
         defer_influence: bool = False,
+        routing: dict | None = None,
     ) -> dict[int, int]:
         ready = (
             force or self.config.synchronous or len(self._replies) >= self.config.buffer_size
@@ -187,11 +192,23 @@ class UpdateBuffer:
                 "accepted_attempts": {client: reply.job.tick for client, reply in self._replies.items()},
             })
         previous, replies = self.current, list(self._replies.values())
-        started = perf_counter() if measurement is not None else 0.0
-        published = apply_updates(previous, self.version, replies, self.config, policy_log=policy_log)
+        solver_counts = {} if routing is not None else None
+        started = perf_counter() if measurement is not None or routing is not None else 0.0
+        published = apply_updates(
+            previous, self.version, replies, self.config, policy_log=policy_log, adaptive_solvers=solver_counts,
+        )
+        elapsed = perf_counter() - started if measurement is not None or routing is not None else 0.0
+        if routing is not None:
+            routing.update(
+                aggregation_seconds=elapsed, svd_solver_layers=solver_counts,
+                accepted_ranks={reply.job.profile.client_id: reply.job.profile.rank for reply in replies},
+            )
         if measurement is not None:
-            measurement.aggregation_seconds = perf_counter() - started
-            compute = partial(_leave_one_out, previous, published, self.version, replies, self.config)
+            measurement.aggregation_seconds = elapsed
+            compute = partial(
+                _leave_one_out, previous, published, self.version, replies, self.config,
+                adaptive_svd=routing is not None,
+            )
             if defer_influence:
                 measurement.deferred = compute
             else:

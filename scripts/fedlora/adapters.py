@@ -66,8 +66,17 @@ def factorize_dense(dense: NDArray[np.float64], rank: int) -> Factors:
     return Factors(vt[:rank].astype(np.float32), (u[:, :rank] * singular[:rank]).astype(np.float32))
 
 
-def refactor(factors: Factors, rank: int, *, compact: bool, dense_when_full_core: bool = False) -> Factors:
-    if dense_when_full_core and factors.rank >= max(factors.b.shape[0], factors.a.shape[1]):
+def refactor(
+    factors: Factors, rank: int, *, compact: bool, dense_when_full_core: bool = False,
+    adaptive_solvers: dict[str, int] | None = None,
+) -> Factors:
+    outputs, inputs = factors.b.shape[0], factors.a.shape[1]
+    if adaptive_solvers is not None:
+        # Near the full rank the QR work can outweigh the savings from a smaller SVD.
+        compact = compact and 3 * factors.rank < 2 * min(outputs, inputs)
+        solver = "compact" if compact else "dense"
+        adaptive_solvers[solver] = adaptive_solvers.get(solver, 0) + 1
+    elif dense_when_full_core and factors.rank >= max(outputs, inputs):
         compact = False
     if not compact:
         return factorize_dense(factors.b.astype(np.float64) @ factors.a.astype(np.float64), rank)

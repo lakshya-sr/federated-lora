@@ -38,6 +38,7 @@ def aggregate_deltas(update: Merge, *, compact: bool) -> Adapter:
             config.global_rank,
             compact=compact,
             dense_when_full_core=config.dense_when_full_core,
+            adaptive_solvers=update.adaptive_solvers,
         )
         for name, factors in current.items()
     }
