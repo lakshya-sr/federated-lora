@@ -27,7 +27,7 @@ The previous Linux ARM64 build bundled web controls from revision `6c7d9fe` in a
 
 A hosted desktop release requires a configured Git remote and a workflow run. Evaluate an ARM64 APK once `DEVICE-01` establishes that native Python, NumPy, and Tokenizers can complete a real phone upload.
 
-For a desktop demo rehearsal, use [MASSIVE intents](STATE.md#massive-intent-classification-with-bert-tiny). The dashboard can train from cached assets and export scores for the BERT-Tiny baseline, shared adapter, and local-only controls.
+For a desktop demo rehearsal, use [MASSIVE intents](STATE.md#massive-intent-classification-with-bert-tiny). The dashboard can train from cached assets and export scores for the BERT-Tiny baseline, shared adapter, and local-only controls. The desktop and mobile chart controls were verified against recorded TinyStories and MASSIVE training events. [TinyStories browser check](outputs/stability/training-dashboards/tinystories-browser-check.json) · [MASSIVE browser check](outputs/stability/training-dashboards/massive-browser-check.json)
 
 ## PERF-01 · Startup and training performance
 

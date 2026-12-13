@@ -364,7 +364,8 @@ class RunManager:
 
 def handler_for(manager: RunManager):
     assets = chat_assets(STATIC / "index.html", STATIC / "styles.css")
-    assets["/app.js"] = ((STATIC / "app.js").read_bytes(), "text/javascript; charset=utf-8")
+    for script in ("app.js", "charts.js"):
+        assets[f"/{script}"] = ((STATIC / script).read_bytes(), "text/javascript; charset=utf-8")
     massive_demo.add_assets(assets)
 
     class Handler(InferenceHandler):

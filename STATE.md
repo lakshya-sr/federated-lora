@@ -22,7 +22,8 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 
 ## Verified state
 
-- **Regression suite.** All 54 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. Coverage includes Flower Auto, TCP uploads through the client UI, and the dedicated MASSIVE dashboard routes and assets. [Regression log](outputs/flower-auto/regression.log)
+- **Regression suite.** All 54 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. Coverage includes Flower Auto, TCP uploads through the client UI, and chart assets on both training views. [Regression log](outputs/stability/training-dashboards/tests.log)
+- **Training graphs.** TinyStories completed a two-round Flower run, and MASSIVE completed a one-round TCP run. The browser checks verified validation curves, progress from client events, metric and device filters, keyboard inspection, and the narrow-screen layout. [TinyStories browser check](outputs/stability/training-dashboards/tinystories-browser-check.json) · [MASSIVE browser check](outputs/stability/training-dashboards/massive-browser-check.json)
 - **Flower Auto.** Real five-node trace runs matched explicit FedIT and FlexLoRA controls on final fixture error, accepted cohorts, and uploaded bytes. The live dashboard run on the synthetic GPT-Neo workload committed first with Dense SVD and then twice with Compact SVD. The two later commits accepted stale replies with the existing discounts. [Fixture results](outputs/flower-auto/results.json) · [Dashboard verification](outputs/flower-auto/browser/browser-check.json)
 - **MASSIVE dashboard.** Headless Chrome stopped an active run, then completed a three-client, one-round run from cached assets. The server saved adapter version 1, the exported results covered all 2,974 official test examples and three local-only controls, and the browser displayed baseline and shared-adapter predictions. The built Python wheel includes the dedicated dashboard assets. [Results](outputs/stability/massive-dashboard-update/results.json) · [Events](outputs/stability/massive-dashboard-update/events.jsonl)
 - **Pretrained LLaMA clients.** The FP32 `stories-llama` profile trains Q and V LoRA factors on a frozen pretrained TinyStories LLaMA 15M. TCP and Flower publish NPZ and GGUF adapters directly from NumPy. The two-client TCP benchmark on an Intel Core i3-3217U used a prepared base bundle, two rank-8 clients, two local steps, and two FedIT rounds. Median time to the final adapter fell from 20.41 s with a converter subprocess per version to 9.97 s with a shared process and 4.95 s with the direct writer. The final GGUF write took 17 ms from aggregation start. Both adapter versions matched the reference byte for byte and loaded in llama.cpp. [Direct exporter benchmark](outputs/application-profile/DIRECT_GGUF.md)
@@ -145,9 +146,15 @@ and clients or the Flower runtime. Each process appends its model import,
 model build, training, or evaluation timings and its peak RSS at those points.
 
 The console hosts one run at a time and starts its own local SuperLink.
-The overview shows actual optimizer steps and upload activity. **Inspect merge**
-shows the accepted clients, adapter ages, and available policy and influence
-measurements. **Run logs** provides downloadable Flower output and telemetry.
+The overview plots evaluation by adapter version and cumulative optimizer
+steps, uploads, or upload volume by time since the first client started
+training. The validation chart offers
+perplexity and loss for language models, including device series for Dolly
+runs. The progress chart can show all devices or a single device. Hover over
+a chart or focus it and use the arrow keys, Home, or End to inspect samples.
+**Inspect merge** shows accepted clients, adapter ages, and available policy
+and influence measurements. **Run logs** provides downloadable Flower output
+and telemetry.
 Settings and raw run records are stored in `outputs/dashboard/<run-id>/`.
 Use `--port` to change the dashboard port or `--output` to change this directory.
 
@@ -418,6 +425,11 @@ number of training jobs per device, an aggregation method, and optional upload
 dropout. The dashboard shows each device's domains and local steps, aggregation,
 evaluation by adapter version, and side-by-side intent predictions. MASSIVE
 launches local TCP workers and uses PyTorch and PEFT for BERT-Tiny training.
+The validation chart switches between accuracy and cross-entropy and can
+show overall scores, seen or unseen intents, or individual devices. Its
+client-progress chart follows distributed optimizer steps and uploads while
+the run is active. The test results and local-only controls appear in the
+knowledge transfer table after training.
 
 The demo downloads the official [Amazon MASSIVE 1.1](https://github.com/alexa/massive)
 archive once, caches US English JSONL and the pinned

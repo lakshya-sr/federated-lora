@@ -97,3 +97,19 @@
   .class-phases .badge { margin: 0; }
   .class-predictions { grid-template-columns: minmax(0, 1fr); }
 }
+
+.class-hero.run-hero {
+  background: radial-gradient(ellipse at 83% 10%, #65529960, transparent 56%),
+    linear-gradient(123deg, #28223a, #24253b 64%, #27243d);
+  border-color: #4e4568;
+}
+.class-model > .badge { justify-self: start; margin-top: 5px; color: inherit; }
+.class-model > .badge.running { color: var(--orange); }
+.class-model > .badge.good { color: var(--green); }
+.class-model > .badge.bad { color: var(--red); }
+.class-metrics .metric { border-color: #34374d; background: linear-gradient(145deg, #272437, #1d2030); }
+.class-controls { align-items: end; border-color: #39394f; }
+.class-phases li[data-phase=active] {
+  border-color: #77616a;
+  background: linear-gradient(120deg, #302936, #1d202b);
+}

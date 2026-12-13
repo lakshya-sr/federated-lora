@@ -8,6 +8,10 @@
   const stop = $("class-stop");
   const predictButton = $("class-predict-button");
   const view = $("massive");
+  const validationChart = new TrainingChart($("class-quality-chart"), $("class-quality-empty"),
+    $("class-quality-legend"), $("class-quality-readout"));
+  const progressChart = new TrainingChart($("class-progress-chart"), $("class-progress-empty"),
+    $("class-progress-legend"), $("class-progress-readout"));
   const state = { options: null, run: null, active: null, action: false, predicting: false };
   const percent = (value) => Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
   const change = (value) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${(value * 100).toFixed(1)} pp` : "—";
@@ -18,7 +22,7 @@
 
   function reset() {
     Object.assign(state, {
-      eventCount: 0, logCount: 0, devices: new Map(), clientIds: new Map(), points: new Map(),
+      eventCount: 0, logCount: 0, devices: new Map(), clientIds: new Map(), points: new Map(), progress: new TrainingProgress(),
       logs: [], local: null, test: null, profile: [], evaluation: null, lastCommit: null, merging: null, buffer: new Set(),
       uploads: 0, bytes: 0, drops: 0, dispatched: false,
     });
@@ -32,6 +36,7 @@
   }
 
   function receive(event) {
+    state.progress.record(event);
     const { client, device, client_id, version, event: kind } = event;
     if (kind === "prepared") state.profile = event.devices;
     if (kind === "registered") {
@@ -163,14 +168,50 @@
   function reportAccuracy(id, lossId, scores, defaultLoss) {
     $(id).textContent = percent(scores?.accuracy);
     $(lossId).textContent = scores
-      ? `Loss ${scores.loss.toFixed(3)} · ${scores.count.toLocaleString()} utterances` : defaultLoss;
+      ? `${state.test ? "Test" : "Validation"} loss ${scores.loss.toFixed(3)} · ${scores.count.toLocaleString()} utterances`
+      : defaultLoss;
+  }
+
+  function averageScore(metrics, split, metric) {
+    if (!metrics) return NaN;
+    const scores = Object.values(metrics.devices).map((device) => device[split]).filter((score) => score?.count);
+    return scores.reduce((sum, value) => sum + value[metric] * value.count, 0)
+      / scores.reduce((sum, value) => sum + value.count, 0);
   }
 
   function averageUnseen(metrics) {
-    if (!metrics) return NaN;
-    const scores = Object.values(metrics.devices).map((device) => device.unseen);
-    return scores.reduce((sum, value) => sum + value.accuracy * value.count, 0)
-      / scores.reduce((sum, value) => sum + value.count, 0);
+    return averageScore(metrics, "unseen", "accuracy");
+  }
+
+  function renderCharts() {
+    const metric = $("class-quality-metric").value;
+    const scope = $("class-quality-scope").value;
+    const evaluations = [...state.points].sort((a, b) => a[0] - b[0]);
+    const series = [];
+    const add = (label, color, score) => series.push({
+      label, color, points: evaluations.flatMap(([version, value]) => {
+        const y = score(value);
+        return Number.isFinite(y) ? [[version, y]] : [];
+      }),
+    });
+    if (scope === "devices") {
+      state.profile.forEach((device, index) =>
+        add(device.name, chartColors[index % chartColors.length], (scores) => scores.devices[device.id]?.overall[metric]));
+    } else {
+      const label = { overall: "Overall", seen: "Seen intents", unseen: "Unseen intents" }[scope];
+      add(label, "#c4a9ff", (scores) => scope === "overall" ? scores.overall[metric] : averageScore(scores, scope, metric));
+    }
+    validationChart.update(series, {
+      label: metric === "accuracy" ? "MASSIVE validation accuracy" : "MASSIVE validation cross-entropy",
+      format: metric === "accuracy" ? percent : chartNumber.format,
+      xLabel: (version) => `v${version}`, maxX: state.lastCommit?.version || 0, bounded: metric === "accuracy",
+    });
+
+    const progressScope = $("class-progress-scope");
+    const registered = new Map([...state.clientIds].map(([id, name]) => [name, id]));
+    const devices = state.profile.map(({ id, name }) => [registered.get(id), name]);
+    syncChartDevices(progressScope, devices.filter(([id]) => id !== undefined));
+    state.progress.render(progressChart, $("class-progress-metric").value, progressScope.value, devices);
   }
 
   function showChange(el, value) {
@@ -238,6 +279,10 @@
     const running = state.active === "massive";
     const stopping = state.run?.status === "stopping";
     config.disabled = running || state.action;
+    $("class-reset").disabled = running || state.action;
+    const status = state.run?.status || "idle";
+    setBadge($("class-run-status"), status[0].toUpperCase() + status.slice(1),
+      running ? "running" : status === "completed" ? "good" : status === "failed" ? "bad" : "neutral");
     start.disabled = !!state.active || state.action;
     stop.hidden = !running;
     stop.disabled = !!stopping || state.action;
@@ -256,6 +301,7 @@
     renderDevices();
     renderAggregation();
     renderResults();
+    renderCharts();
   }
 
   function showError(message) {
@@ -329,6 +375,13 @@
     runAction("run", settings);
   });
   form.addEventListener("change", render);
+  $("class-reset").addEventListener("click", () => {
+    loadSettings(state.options.defaults);
+    render();
+  });
+  for (const id of ["class-quality-metric", "class-quality-scope", "class-progress-metric", "class-progress-scope"]) {
+    $(id).addEventListener("change", renderCharts);
+  }
   $("class-split").addEventListener("change", renderResults);
   stop.addEventListener("click", () => runAction("stop", {}));
 

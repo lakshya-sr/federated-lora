@@ -34,6 +34,10 @@ Open the [training console](http://127.0.0.1:8765) and choose **Fixture smoke
 test**. For a pinned Linux x86-64 environment, follow the
 [CPU setup guide](AGENTS.md#reproduce-the-cpu-demo-environment).
 
+Both the training overview and MASSIVE show validation by adapter version
+and client steps, uploads, and upload volume over time. Use the chart
+selectors to choose a metric or inspect one device.
+
 Choose **Auto** under **Run settings → Aggregation policy** to let Flower
 select a method from the roster and execution mode. [Flower CLI and routing rules](STATE.md#automatic-aggregation-in-flower)
 

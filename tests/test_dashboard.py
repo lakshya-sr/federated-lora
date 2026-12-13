@@ -31,6 +31,12 @@ class DashboardTests(unittest.TestCase):
                         page = response.read()
                     self.assertIn(b'href="#massive"', page)
                     self.assertIn(b'src="/massive.js"', page)
+                    self.assertIn(b'src="/charts.js"', page)
+                    for chart in (b'quality-chart', b'training-progress-chart', b'class-quality-chart', b'class-progress-chart'):
+                        self.assertIn(b'id="' + chart + b'"', page)
+                    with urlopen(address + "/charts.js", timeout=5) as response:
+                        self.assertEqual(response.headers.get_content_type(), "text/javascript")
+                        self.assertIn(b"class TrainingChart", response.read())
                     self.assertNotIn(b'Incident routing', page)
                     with urlopen(address + "/massive.js", timeout=5) as response:
                         self.assertIn(b"/api/massive/options", response.read())

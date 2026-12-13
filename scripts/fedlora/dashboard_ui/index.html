@@ -7,6 +7,7 @@
   <title>Federated LoRA · Training console</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/common.js" defer></script>
+  <script src="/charts.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/chat.js" defer></script>
   <!-- DEMO_ASSETS -->
@@ -45,10 +46,10 @@
         </div>
 
         <section id="overview" class="view" aria-labelledby="overview-title">
-          <div class="page-header">
+          <div class="page-header run-hero">
             <div>
-              <h1 id="overview-title">Federated training</h1>
-              <p>Monitor client training and server aggregation in real time.</p>
+              <h1 id="overview-title">TinyStories training</h1>
+              <p id="overview-profile">Flower · client training and server aggregation</p>
             </div>
             <div class="actions">
               <a class="button secondary" href="#chat/latest" id="chat-trained" hidden>Chat with adapter</a>
@@ -80,19 +81,39 @@
             </article>
           </div>
 
-          <div class="dashboard-grid">
-            <article class="card chart-card">
-              <header class="panel-header">
-                <div><h2>Model quality</h2><p id="chart-context">Held-out error by adapter version</p></div>
-                <span class="key"><i></i><span id="chart-key">Validation MSE</span></span>
+          <div class="training-plots">
+            <article class="card chart-card" aria-labelledby="quality-title">
+              <header class="panel-header plot-header">
+                <div><h2 id="quality-title">Validation curve</h2><p id="chart-context">Held-out evaluation by adapter version</p></div>
+                <div class="plot-controls">
+                  <select id="quality-metric" aria-label="Validation metric"><option value="perplexity">Perplexity</option><option value="loss">Loss</option></select>
+                  <select id="quality-scope" aria-label="Validation series"><option value="overview">Overview</option><option value="devices">Per device</option></select>
+                </div>
               </header>
               <div class="plot">
-                <canvas id="quality-chart" role="img" aria-label="Held-out metric by global adapter version"></canvas>
-                <div id="chart-empty" class="chart-empty"><span class="empty-plot-icon" aria-hidden="true">∿</span><strong>Waiting for an evaluation</strong><small>Start a run to plot the global model.</small></div>
+                <canvas id="quality-chart" role="img" aria-label="Validation metric by adapter version" tabindex="-1"></canvas>
+                <div id="chart-empty" class="chart-empty"><strong>Waiting for validation</strong><small>Evaluations appear as the server scores adapter versions.</small></div>
               </div>
-              <footer class="panel-footer"><span id="chart-mode">Seeded trace</span><span>Global adapter version</span></footer>
+              <div id="quality-legend" class="chart-legend" aria-label="Validation series"></div>
+              <footer class="panel-footer"><output id="quality-readout" class="plot-readout">No samples yet</output><span>Adapter version</span></footer>
             </article>
-
+            <article class="card chart-card" aria-labelledby="training-progress-title">
+              <header class="panel-header plot-header">
+                <div><h2 id="training-progress-title">Client progress</h2><p>Cumulative work reported by each device</p></div>
+                <div class="plot-controls">
+                  <select id="training-progress-metric" aria-label="Training progress metric"><option value="steps">Optimizer steps</option><option value="uploads">Uploads</option><option value="bytes">Upload volume</option></select>
+                  <select id="training-progress-scope" aria-label="Training progress device"><option value="all">All devices</option></select>
+                </div>
+              </header>
+              <div class="plot">
+                <canvas id="training-progress-chart" role="img" aria-label="Client progress over elapsed time" tabindex="-1"></canvas>
+                <div id="training-progress-empty" class="chart-empty"><strong>Waiting for client activity</strong><small>Steps and uploads are plotted as clients report them.</small></div>
+              </div>
+              <div id="training-progress-legend" class="chart-legend" aria-label="Client series"></div>
+              <footer class="panel-footer"><output id="training-progress-readout" class="plot-readout">No samples yet</output><span>Elapsed time</span></footer>
+            </article>
+          </div>
+          <div class="dashboard-grid training-detail">
             <article class="card activity-card">
               <header class="panel-header">
                 <div><h2>Activity stream</h2><p>Client and server events</p></div>

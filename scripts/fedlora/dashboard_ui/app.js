@@ -35,9 +35,9 @@ let inferenceLog = "Waiting for inference logs…";
 let inferenceLogPending = false;
 let inferenceLogUpdated = -Infinity;
 let data;
-let frame = null;
-let chosenMetric = null;
-let hoveredPoint = null;
+const validationChart = new TrainingChart($("quality-chart"), $("chart-empty"), $("quality-legend"), $("quality-readout"));
+const progressChart = new TrainingChart($("training-progress-chart"), $("training-progress-empty"),
+  $("training-progress-legend"), $("training-progress-readout"));
 
 function freshData(settings) {
   return {
@@ -46,7 +46,7 @@ function freshData(settings) {
       precision: precision(settings, client_id), examples: null, attempt: -1,
       progress: 0, status: "Ready", tone: "neutral", upload: null, uploadedAttempt: -1, perplexity: null,
     })),
-    buffer: new Map(), points: new Map(), feed: [], version: null, metricVersion: -1, merging: null,
+    buffer: new Map(), points: new Map(), progress: new TrainingProgress(), feed: [], version: null, metricVersion: -1, merging: null,
     commit: null, selection: null, attempts: 0, failures: 0, bytes: 0, entries: 0,
   };
 }
@@ -91,6 +91,7 @@ function updateDevice(device, event, label, tone) {
 }
 
 function receive(event) {
+  data.progress.record(event);
   const { client, version, accepted_ages: ages } = event;
   const device = data.devices[client];
   const attempt = `Attempt ${event.attempt + 1} · from v${event.dispatch_version}`;
@@ -178,8 +179,8 @@ function receive(event) {
     data.version = version;
     recordActivity(event, "Training completed", `Final global version v${version}`, "good", "✓");
   }
-  if (event[chosenMetric] !== undefined) {
-    data.points.set(version, event[chosenMetric]);
+  if (Number.isFinite(event[metricFor(run.settings)[0]])) {
+    data.points.set(version, event);
     if (version >= data.metricVersion) {
       data.metricVersion = version;
       for (const profile of data.devices) {
@@ -394,7 +395,10 @@ function renderMerge() {
 function renderOverview() {
   if (!defaults || !data) return;
   const settings = run?.settings || readSettings();
-  const [, label, subtitle] = metricFor(settings);
+  const [metric, label, subtitle] = metricFor(settings);
+  const model = { tinystories: "TinyStories training", "gpt-neo": "GPT-Neo training", fixture: "Fixture training" }[settings.model];
+  $("overview-title").textContent = model;
+  $("overview-profile").textContent = ["Flower", modeName(settings), aggregationLabel(settings, data.commit)].join(" · ");
   const active = running() ? data.devices.filter((d) => ["Training", "Reply pending", "Uploading"].includes(d.status)).length : 0;
   $("run-status").textContent = run ? titleCase(run.status) : "Idle";
   $("run-sub").textContent = run
@@ -404,12 +408,11 @@ function renderOverview() {
   $("version").textContent = data.version === null ? "—" : `v${data.version}`;
   $("version-sub").textContent = data.version === null ? "Awaiting initial model" : `${data.version} server commit${data.version === 1 ? "" : "s"}`;
   $("metric-label").textContent = label;
-  $("chart-key").textContent = label;
   $("chart-context").textContent = settings["transport-mode"] === "live"
     ? "Evaluated at the start and end of live runs" : subtitle;
-  $("chart-mode").textContent = modeName(settings);
   const evaluations = [...data.points].sort((a, b) => a[0] - b[0]);
-  const [first, last] = [evaluations[0], evaluations.at(-1)];
+  const scores = evaluations.map(([version, event]) => [version, event[metric]]);
+  const [first, last] = [scores[0], scores.at(-1)];
   const displayedQuality = last ? shortNumber(last[1], settings.model === "fixture" ? 5 : 2) : "—";
   $("quality").textContent = last?.[1] >= 10000 ? compactNumber.format(last[1]) : displayedQuality;
   $("quality").title = displayedQuality;
@@ -417,109 +420,42 @@ function renderOverview() {
   $("quality-sub").textContent = last
     ? first !== last ? `${delta > 0 ? "+" : ""}${shortNumber(delta, 1)}% since v${first[0]}` : `Evaluation at v${last[0]}`
     : "No evaluation yet";
-  $("chart-empty").hidden = Boolean(last);
-  $("quality-chart").setAttribute("aria-label", last
-    ? `${label}: ${evaluations.map(([v, value]) => `version ${v}, ${shortNumber(value, 5)}`).join("; ")}`
-    : "No model evaluation yet");
+  renderTrainingCharts(settings, evaluations);
   renderDevices(settings);
   renderActivity();
   renderAggregation(settings);
-  drawChart();
 }
 
-function drawChart() {
-  const canvas = $("quality-chart");
-  const { width, height } = canvas.getBoundingClientRect();
-  if (!width || !height || !data) return;
-  const pixelRatio = window.devicePixelRatio || 1;
-  canvas.width = Math.round(width * pixelRatio);
-  canvas.height = Math.round(height * pixelRatio);
-  const ctx = canvas.getContext("2d");
-  ctx.scale(pixelRatio, pixelRatio);
-  const points = [...data.points].sort((a, b) => a[0] - b[0]);
-  const start = 54, end = width - 15, top = 12, bottom = height - 25;
-  const maxVersion = Math.max(1, data.version || 0);
-  const values = points.map((point) => point[1]);
-  const minValue = values.length ? Math.min(...values) : 0;
-  const maxValue = values.length ? Math.max(...values) : 0;
-  const padding = (maxValue - minValue || Math.max(maxValue, 0.01) * 0.4) * 0.19;
-  const min = Math.max(0, minValue - padding);
-  const max = Math.max(min + 0.000001, maxValue + padding);
-  const xAt = (version) => start + (end - start) * version / maxVersion;
-  const yAt = (value) => top + (bottom - top) * (1 - (value - min) / (max - min));
-  ctx.font = "11px 'IBM Plex Mono', Consolas, monospace";
-  ctx.fillStyle = "#9699a9";
-  ctx.strokeStyle = "#30323c";
-  const segments = Math.min(5, maxVersion);
-  for (let i = 0; i <= 4; i += 1) {
-    const y = top + (bottom - top) * i / 4;
-    ctx.beginPath();
-    ctx.moveTo(start, y);
-    ctx.lineTo(end, y);
-    ctx.stroke();
-    ctx.textAlign = "right";
-    const labelValue = max - (max - min) * i / 4;
-    const label = max >= 1000 ? compactNumber.format(labelValue) : shortNumber(labelValue, max < 1 ? 4 : 1);
-    if (points.length) ctx.fillText(label, start - 9, y + 4);
-  }
-  for (let i = 0; i <= (points.length ? segments : 6); i += 1) {
-    const v = points.length ? Math.round(i * maxVersion / segments) : i;
-    const x = points.length ? xAt(v) : start + (end - start) * i / 6;
-    ctx.beginPath();
-    ctx.moveTo(x, top);
-    ctx.lineTo(x, bottom);
-    ctx.stroke();
-    ctx.textAlign = "center";
-    if (points.length) ctx.fillText(`v${v}`, x, bottom + 17);
-  }
-  const markers = points.map(([version, val]) => [xAt(version), yAt(val), version, val]);
-  canvas.onpointermove = (event) => {
-    const near = markers.findIndex(([x, y]) => Math.hypot(x - event.offsetX, y - event.offsetY) < 13);
-    if (near !== hoveredPoint) {
-      hoveredPoint = near;
-      drawChart();
-    }
-  };
-  canvas.onpointerleave = () => {
-    hoveredPoint = null;
-    drawChart();
-  };
-  if (!markers.length) return;
-  const path = new Path2D();
-  markers.forEach(([x, y], i) => i ? path.lineTo(x, y) : path.moveTo(x, y));
-  if (markers.length > 1) {
-    const fill = new Path2D(path);
-    fill.lineTo(markers.at(-1)[0], bottom);
-    fill.lineTo(markers[0][0], bottom);
-    fill.closePath();
-    const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-    gradient.addColorStop(0, "#ff9c7648");
-    gradient.addColorStop(1, "#ff9c7604");
-    ctx.fillStyle = gradient;
-    ctx.fill(fill);
-  }
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#ff9c76";
-  ctx.stroke(path);
-  markers.forEach(([x, y]) => {
-    ctx.beginPath();
-    ctx.arc(x, y, 3.7, 0, Math.PI * 2);
-    ctx.fillStyle = "#ffd1b8";
-    ctx.fill();
+function renderTrainingCharts(settings, evaluations) {
+  const fixture = settings.model === "fixture";
+  const dolly = Boolean(settings["dataset-dir"]);
+  const metricControl = $("quality-metric");
+  const scope = $("quality-scope");
+  metricControl.hidden = fixture;
+  scope.hidden = !dolly;
+  const metricName = metricControl.value;
+  const metric = fixture ? "fixture_mse" : `${dolly ? "global" : "synthetic"}_${metricName}`;
+  const series = [];
+  const add = (label, color, value) => series.push({
+    label, color, points: evaluations.flatMap(([version, event]) => Number.isFinite(event[value]) ? [[version, event[value]]] : []),
   });
-  const activeMarker = markers[hoveredPoint];
-  if (activeMarker) {
-    const [x, y, version, val] = activeMarker;
-    const text = `v${version}   ${shortNumber(val, 5)}`;
-    const box = ctx.measureText(text).width + 14;
-    const left = Math.min(width - box - 2, Math.max(2, x - box / 2));
-    const above = Math.max(1, y - 28);
-    ctx.fillStyle = "#292c36";
-    ctx.fillRect(left, above, box, 20);
-    ctx.fillStyle = "#efeff2";
-    ctx.textAlign = "left";
-    ctx.fillText(text, left + 7, above + 14);
+  if (dolly && scope.value === "devices") {
+    data.devices.forEach(({ client_id }) =>
+      add(deviceName(client_id), chartColors[client_id % chartColors.length], `client_${client_id}_${metricName}`));
+  } else {
+    add("Global", "#a5c6ff", metric);
+    if (dolly && metricName === "perplexity") add("Worst client", "#f3c385", "worst_client_perplexity");
   }
+  const label = fixture ? "Validation MSE" : metricName === "loss" ? "Validation loss" : "Validation perplexity";
+  validationChart.update(series, {
+    label, axis: (value) => Math.abs(value) >= 1000 ? chartShort.format(value) : chartNumber.format(value),
+    xLabel: (version) => `v${version}`, maxX: data.version || 0,
+  });
+
+  const deviceSelect = $("training-progress-scope");
+  const devices = data.devices.map(({ client_id }) => [client_id, deviceName(client_id)]);
+  syncChartDevices(deviceSelect, devices);
+  data.progress.render(progressChart, $("training-progress-metric").value, deviceSelect.value, devices);
 }
 
 function renderControls() {
@@ -565,7 +501,6 @@ function route() {
   $("location").textContent = current.textContent.trim();
   $("rail-runtime").textContent = $(page).dataset.runtime || "Flower runtime";
   $("rail-mode").textContent = $(page).dataset.mode || "Local simulation";
-  if (page === "overview") requestAnimationFrame(drawChart);
   if (page === "settings" && section === "devices") $("profile-settings").scrollIntoView({ block: "nearest" });
   else window.scrollTo(0, 0);
   if (page === "logs") {
@@ -648,8 +583,6 @@ async function poll() {
     const changedRun = previousRun?.id !== run?.id;
     if (changedRun) {
       data = freshData(run?.settings || readSettings());
-      chosenMetric = metricFor(run?.settings || readSettings())[0];
-      hoveredPoint = null;
       eventCursor = logCursor = 0;
       logs = [];
       if (run) loadSettings(run.settings);
@@ -707,7 +640,6 @@ async function initialize() {
     configureProfileFields();
     loadSettings(defaults);
     data = freshData(defaults);
-    chosenMetric = metricFor(defaults)[0];
     for (const button of document.querySelectorAll(".run-button")) button.addEventListener("click", runAction);
     $("reset").addEventListener("click", () => {
       loadSettings(defaults);
@@ -747,10 +679,9 @@ $("inspect-commit").addEventListener("click", () => {
 });
 $("close-commit").addEventListener("click", () => $("commit-dialog").close());
 window.addEventListener("hashchange", route);
-new ResizeObserver(() => {
-  if (frame !== null) cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(drawChart);
-}).observe($("quality-chart"));
+for (const id of ["quality-metric", "quality-scope", "training-progress-metric", "training-progress-scope"]) {
+  $(id).addEventListener("change", renderOverview);
+}
 
 window.addEventListener("DOMContentLoaded", () => {
   route();

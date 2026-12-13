@@ -1,10 +1,10 @@
 <section id="massive" class="view" aria-labelledby="class-title" data-runtime="TCP runtime" data-mode="Local processes" data-footer="Local TCP clients" hidden>
-  <div class="class-hero">
+  <div class="class-hero run-hero">
     <div>
       <h1 id="class-title">MASSIVE intent classification</h1>
       <p>Devices fine-tune BERT-Tiny on different English MASSIVE domains using a shared frozen intent head.</p>
     </div>
-    <div class="class-model"><strong id="class-parameters">—</strong><small>Classifier parameters</small><span>TCP clients · LoRA on CPU</span></div>
+    <div class="class-model"><strong id="class-parameters">—</strong><small>Classifier parameters</small><span class="badge neutral" id="class-run-status" role="status"><i></i>Idle</span></div>
   </div>
 
   <div class="notice" id="class-error" role="alert" hidden></div>
@@ -17,6 +17,7 @@
       <label>Seed<input name="seed" type="number" min="0" max="4294967295" required></label>
     </fieldset>
     <div class="actions">
+      <button id="class-reset" class="button ghost" type="button" disabled>Reset defaults</button>
       <button id="class-stop" class="button secondary" type="button" hidden><span class="stop-icon" aria-hidden="true"></span>Stop</button>
       <button id="class-start" class="button primary" type="submit" disabled><span class="play-icon" aria-hidden="true"></span>Run demo</button>
     </div>
@@ -43,6 +44,39 @@
     <article class="card metric"><div class="metric-label">Shared accuracy</div><strong id="class-shared-accuracy">—</strong><small id="class-shared-loss">On the same holdouts</small></article>
     <article class="card metric"><div class="metric-label">Shared unseen-label accuracy</div><strong id="class-unseen-accuracy">—</strong><small id="class-unseen-reference">On labels absent from each device's training shard</small></article>
     <article class="card metric"><div class="metric-label">Adapter uplink</div><strong id="class-bytes">—</strong><small id="class-uploads">Across all successful uploads</small></article>
+  </div>
+
+  <div class="training-plots">
+    <article class="card chart-card" aria-labelledby="class-quality-title">
+      <header class="panel-header plot-header">
+        <div><h2 id="class-quality-title">Validation curve</h2><p>Official MASSIVE validation split</p></div>
+        <div class="plot-controls">
+          <select id="class-quality-metric" aria-label="MASSIVE validation metric"><option value="accuracy">Accuracy</option><option value="loss">Cross-entropy</option></select>
+          <select id="class-quality-scope" aria-label="MASSIVE validation series"><option value="overall">Overall</option><option value="unseen">Unseen intents</option><option value="seen">Seen intents</option><option value="devices">Per device</option></select>
+        </div>
+      </header>
+      <div class="plot">
+        <canvas id="class-quality-chart" role="img" aria-label="MASSIVE validation by adapter version" tabindex="-1"></canvas>
+        <div id="class-quality-empty" class="chart-empty"><strong>Waiting for validation</strong><small>The baseline will appear when the frozen intent head is scored.</small></div>
+      </div>
+      <div id="class-quality-legend" class="chart-legend" aria-label="Validation series"></div>
+      <footer class="panel-footer"><output id="class-quality-readout" class="plot-readout">No samples yet</output><span>Adapter version</span></footer>
+    </article>
+    <article class="card chart-card" aria-labelledby="class-progress-title">
+      <header class="panel-header plot-header">
+        <div><h2 id="class-progress-title">Client progress</h2><p>Cumulative work across MASSIVE domains</p></div>
+        <div class="plot-controls">
+          <select id="class-progress-metric" aria-label="MASSIVE progress metric"><option value="steps">Optimizer steps</option><option value="uploads">Uploads</option><option value="bytes">Upload volume</option></select>
+          <select id="class-progress-scope" aria-label="MASSIVE progress device"><option value="all">All devices</option></select>
+        </div>
+      </header>
+      <div class="plot">
+        <canvas id="class-progress-chart" role="img" aria-label="MASSIVE client progress over elapsed time" tabindex="-1"></canvas>
+        <div id="class-progress-empty" class="chart-empty"><strong>Waiting for client activity</strong><small>Training steps and uploads will appear here.</small></div>
+      </div>
+      <div id="class-progress-legend" class="chart-legend" aria-label="Client series"></div>
+      <footer class="panel-footer"><output id="class-progress-readout" class="plot-readout">No samples yet</output><span>Elapsed time</span></footer>
+    </article>
   </div>
 
   <div class="class-live">
