@@ -396,3 +396,28 @@ nav a[aria-current="page"] .icon-chat { background: #26201f; }
   .training-plots .plot { margin-inline: 6px; }
   .run-hero { gap: 13px; }
 }
+
+.quick-settings {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.45fr) minmax(150px, 1fr) minmax(140px, 1fr) auto;
+  align-items: end;
+  gap: 10px 13px;
+  min-width: 0;
+  margin: -8px 0 18px;
+  padding: 10px 15px 13px;
+  background: #1b202c;
+  border-color: #333b50;
+}
+.quick-settings legend { padding: 0 6px; color: #bfcae0; font-size: .77rem; font-weight: 650; }
+.quick-settings label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: .8rem; }
+.quick-settings .button { min-height: 38px; }
+.adapter-location { padding: 10px 17px; border-top: 1px solid var(--border); color: var(--muted); font-size: .78rem; }
+.adapter-location code { display: block; margin-top: 3px; color: var(--blue); overflow-wrap: anywhere; }
+@media (max-width: 970px) {
+  .quick-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quick-settings .button { justify-self: start; }
+}
+@media (max-width: 470px) {
+  .quick-settings label:first-of-type { grid-column: 1 / -1; }
+  .quick-settings .button { grid-column: 1 / -1; }
+}

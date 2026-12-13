@@ -22,7 +22,8 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 
 ## Verified state
 
-- **Regression suite.** All 54 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. Coverage includes Flower Auto, TCP uploads through the client UI, and chart assets on both training views. [Regression log](outputs/stability/training-dashboards/tests.log)
+- **Regression suite.** All 55 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. Coverage includes Flower Auto, TCP uploads through the client UI, and dashboard model and aggregation settings. [Regression log](outputs/stability/dashboard-models/tests.log)
+- **Dashboard model selection.** A five-client TinyStories LLaMA 15M run launched from the overview with FedIT completed one round and published adapter version 1 in NPZ and GGUF. A five-client TinyStories 2K run launched with FlexLoRA saved its NPZ checkpoint and displayed validation. [LLaMA browser check](outputs/stability/dashboard-models/browser-check.json) · [TinyStories 2K browser check](outputs/stability/dashboard-models/tinystories-2k/browser-check.json)
 - **Training graphs.** TinyStories completed a two-round Flower run, and MASSIVE completed a one-round TCP run. The browser checks verified validation curves, progress from client events, metric and device filters, keyboard inspection, and the narrow-screen layout. [TinyStories browser check](outputs/stability/training-dashboards/tinystories-browser-check.json) · [MASSIVE browser check](outputs/stability/training-dashboards/massive-browser-check.json)
 - **Flower Auto.** Real five-node trace runs matched explicit FedIT and FlexLoRA controls on final fixture error, accepted cohorts, and uploaded bytes. The live dashboard run on the synthetic GPT-Neo workload committed first with Dense SVD and then twice with Compact SVD. The two later commits accepted stale replies with the existing discounts. [Fixture results](outputs/flower-auto/results.json) · [Dashboard verification](outputs/flower-auto/browser/browser-check.json)
 - **MASSIVE dashboard.** Headless Chrome stopped an active run, then completed a three-client, one-round run from cached assets. The server saved adapter version 1, the exported results covered all 2,974 official test examples and three local-only controls, and the browser displayed baseline and shared-adapter predictions. The built Python wheel includes the dedicated dashboard assets. [Results](outputs/stability/massive-dashboard-update/results.json) · [Events](outputs/stability/massive-dashboard-update/events.jsonl)
@@ -119,13 +120,19 @@ After installing the Flower dependencies above, run from the repository root.
 python -m fedlora.dashboard
 ```
 
-Open [the local training console](http://127.0.0.1:8765). **Start run**
-fine-tunes the full pretrained TinyStories model with federated LoRA on a
-prepared Dolly split. Install the training extra and prepare the split using
-the instructions below. The console preselects the first prepared split under
-`outputs/`. Use **Run settings** to change the split, aggregation method,
-precision, transport, and supported device settings. **Stop run** ends the
-current Flower run.
+Open [the local training console](http://127.0.0.1:8765). The **Next run** controls
+set the model, aggregation method, and execution mode directly on the overview.
+The model menu includes pretrained TinyStories GPT-Neo 3.75M, TinyStories 2K,
+TinyStories LLaMA 15M, and both smoke-test models. The console preselects the
+first prepared Dolly split under `outputs/`. Use **Advanced settings** to change
+the split, precision, sequence length, or device profiles. **Stop run** ends
+the current Flower run.
+
+For LLaMA 15M, choose FP32 and provide the pretrained source directory and
+exported bundle in **Advanced settings**. The dashboard can prefill these paths
+when it finds sibling `hf/` and `bundle/` directories under one output folder.
+It publishes each run's adapters in its own `adapters/` directory, shown in
+the aggregation panel. See the [bundle preparation guide](#pretrained-tinystories-llama-on-lightweight-clients).
 
 **Fixture smoke test** runs the bundled NumPy task through real Flower clients
 against a seeded outage schedule. **Live arrivals** runs TinyStories with

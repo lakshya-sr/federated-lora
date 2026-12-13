@@ -38,8 +38,10 @@ Both the training overview and MASSIVE show validation by adapter version
 and client steps, uploads, and upload volume over time. Use the chart
 selectors to choose a metric or inspect one device.
 
-Choose **Auto** under **Run settings → Aggregation policy** to let Flower
-select a method from the roster and execution mode. [Flower CLI and routing rules](STATE.md#automatic-aggregation-in-flower)
+Use **Next run** on the overview to select the model, aggregation method,
+and execution mode. **Auto** lets Flower choose from the roster and execution
+mode. Choose **TinyStories LLaMA · 15M** and use **Advanced settings** to check
+the pretrained source directory and exported bundle. [Flower CLI and routing rules](STATE.md#automatic-aggregation-in-flower)
 
 ### Run MASSIVE intent classification
 

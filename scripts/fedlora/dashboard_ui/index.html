@@ -58,6 +58,14 @@
             </div>
           </div>
 
+          <fieldset class="card quick-settings" id="quick-settings" disabled>
+            <legend>Next run</legend>
+            <label>Model<select id="quick-model"></select></label>
+            <label>Aggregation<select id="quick-method"></select></label>
+            <label>Execution<select id="quick-transport-mode"></select></label>
+            <a class="button ghost small" href="#settings">Advanced settings</a>
+          </fieldset>
+
           <div class="metric-grid">
             <article class="card metric">
               <div class="metric-label"><span class="metric-icon warm">◉</span>Run status</div>
@@ -153,6 +161,7 @@
                 <span id="cohort-label">Latest commit</span>
                 <div id="cohort-clients">No updates committed</div>
               </div>
+              <div id="llama-artifacts" class="adapter-location" hidden>NPZ and GGUF adapters <code id="llama-artifact-path"></code></div>
               <footer class="panel-footer"><span id="aggregate-summary">No adapter uploads</span><button id="inspect-commit" class="text-button" type="button" disabled>Inspect merge</button></footer>
             </article>
           </div>
@@ -179,9 +188,11 @@
                 <article class="card settings-card">
                   <header class="panel-header"><div><h2>Training</h2><p>Backbone, precision, and local optimization</p></div></header>
                   <div class="fields">
-                    <label>Model<select name="model"><option value="fixture">Linear LoRA fixture</option><option value="gpt-neo">Tiny GPT-Neo · ~125K</option><option value="tinystories">TinyStories · pretrained · ~3.75M</option></select></label>
+                    <label>Model<select name="model"></select></label>
                     <label>Precision<select name="precision-profile"><option value="fp32">FP32</option><option value="fp16">FP16</option><option value="mixed">Mixed FP16 / NF4</option></select></label>
                     <label class="wide" id="dataset-setting">Dolly split directory<input name="dataset-dir" list="datasets" placeholder="outputs/dolly-seed17" autocomplete="off"><datalist id="datasets"></datalist></label>
+                    <label class="wide" data-llama hidden>LLaMA source directory<input name="llama-source" placeholder="outputs/llama/hf" autocomplete="off"><small>Contains the pretrained model.safetensors file.</small></label>
+                    <label class="wide" data-llama hidden>LLaMA bundle directory<input name="llama-bundle" placeholder="outputs/llama/bundle" autocomplete="off"><small>Use an exported TinyStories LLaMA training bundle.</small></label>
                     <label>Training ticks<input name="ticks" type="number" min="1" max="100" step="1" required></label>
                     <label>Seed<input name="seed" type="number" min="0" max="4294967295" step="1" required></label>
                     <label data-lm>Learning rate<input name="learning-rate" type="number" min="0.00000001" max="1" step="any" required></label>
@@ -206,7 +217,7 @@
                 <article class="card settings-card">
                   <header class="panel-header"><div><h2>Aggregation policy</h2><p>Server merge, buffering, and client influence</p></div></header>
                   <div class="fields">
-                    <label class="wide">Method<select name="method"><option value="compact">Compact SVD</option><option value="auto">Auto</option><option value="dense">Dense SVD</option><option value="fedit">FedIT</option><option value="fedit-padded">Padded FedIT</option><option value="ffa-lora">FFA-LoRA</option><option value="flora">FLoRA</option><option value="flexlora">FlexLoRA</option></select></label>
+                    <label class="wide">Method<select name="method"></select></label>
                     <label data-buffered>Buffer size<input name="buffer-size" type="number" min="1" max="5" step="1" required></label>
                     <label data-buffered>Max staleness (versions)<input name="max-staleness" type="number" min="0" max="100" step="1" required></label>
                     <label data-buffered data-trace>Buffer wait (ticks)<input name="buffer-wait-ticks" type="number" min="0" max="100" step="1" required></label>

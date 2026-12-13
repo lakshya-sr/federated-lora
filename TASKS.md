@@ -17,6 +17,8 @@ The pretrained `stories-llama` profile uses frozen base weights, FP32 NumPy LoRA
 
 The direct GGUF writer produces compatible FP32 Q and V adapters from NumPy factors. Both trained adapter versions and grouped-query fixtures at ranks 2 and 8 matched the reference GGUF byte for byte. llama.cpp loaded both trained versions. [Direct exporter verification](outputs/application-profile/DIRECT_GGUF.md)
 
+The dashboard's overview exposes model and aggregation choices. A five-client LLaMA 15M Flower run launched from the browser with FedIT and published version 1 in both NPZ and GGUF. [Dashboard verification](outputs/stability/dashboard-models/browser-check.json)
+
 ## DEVICE-01 · Native Termux on ARM64
 
 Confirm the Termux Python version and NumPy import on a physical ARM64 phone. Build or validate a Bionic-compatible Tokenizers extension for that Python and confirm that it loads the exported `tokenizer.json`. Keep the training server on a computer on the same LAN. Verify the fixture handshake, then use the browser UI to run a rank-8, context-16 `stories-llama` step from a local Dolly shard and model bundle. Check the upload acknowledgement and server publication of version 1 in NPZ and GGUF. Exercise Stop in a separate run and record the device model, Python and dependency versions, peak RSS, launch-to-first-upload time, and warm step times. For a transient disconnect test, restore connectivity within the same session and record duplicate suppression and accepted updates. [Native Termux instructions](STATE.md#run-the-arm64-client-on-android-with-termux)

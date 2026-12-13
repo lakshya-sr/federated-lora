@@ -23,6 +23,7 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from .aggregation import FIXED_RANK_METHODS, FLOWER_METHODS, ROUND_METHODS
+from .demos.llama import MODEL as LLAMA_MODEL
 from .demos.massive import console as massive_demo
 from .demos.processes import terminate
 from .inference.http import CHAT_LOG, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
@@ -30,12 +31,21 @@ from .checkpoint import CHECKPOINT_NAME
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, configure_devices, device_profiles
 
 
-MODELS = ("fixture", "gpt-neo", "tinystories")
+MODELS = {
+    "tinystories": "TinyStories GPT-Neo · 3.75M",
+    "tinystories-2k": "TinyStories 2K",
+    LLAMA_MODEL: "TinyStories LLaMA · 15M",
+    "gpt-neo": "Tiny GPT-Neo · 125K",
+    "fixture": "Linear LoRA fixture",
+}
+DOLLY_MODELS = {"tinystories", "tinystories-2k", LLAMA_MODEL}
+LLAMA_FILES = ("base.json", "base_weights.npz", "config.json", "tokenizer.json")
 DEFAULTS = {
     "model": "tinystories", "method": "compact", "transport-mode": "trace",
     "outages": "correlated", "dropout-rate": 0.3, "ticks": 4, "seed": 17,
     "example-cap": 3000, "clip-norm": 0.5, "staleness-power": 1.0,
     "dataset-dir": "", "max-length": 128, "eval-max-examples": 24, "learning-rate": 0.005,
+    "llama-source": "", "llama-bundle": "",
     "precision-profile": "fp32", "buffer-size": 3, "buffer-wait-ticks": 1,
     "max-staleness": 2, "live-reply-timeout": 120.0, "live-buffer-wait": 1.0,
     "live-reply-delay": 0.0, "measure": True, "workers": 1,
@@ -66,6 +76,15 @@ def prepared_dolly_splits(root: Path) -> list[str]:
         for path in (root / "outputs").glob("*/splits.json")
         if path.with_name("dataset.jsonl").is_file()
     )
+
+
+def prepared_llama_paths(root: Path) -> dict[str, str]:
+    for manifest in sorted((root / "outputs").glob("*/bundle/base.json")):
+        bundle = manifest.parent
+        source = bundle.parent / "hf"
+        if (source / "model.safetensors").is_file() and all((bundle / name).is_file() for name in LLAMA_FILES):
+            return {"llama-source": str(source.relative_to(root)), "llama-bundle": str(bundle.relative_to(root))}
+    return {}
 
 
 def validate_settings(request: dict, root: Path) -> dict:
@@ -103,26 +122,44 @@ def validate_settings(request: dict, root: Path) -> dict:
     )
 
     model, transport, method = (settings[key] for key in ("model", "transport-mode", "method"))
-    if model == "fixture" and settings["precision-profile"] != "fp32":
-        raise ValueError("Choose a language model to use FP16 or mixed precision.")
+    if model in ("fixture", LLAMA_MODEL) and settings["precision-profile"] != "fp32":
+        raise ValueError(f"{MODELS[model]} requires FP32.")
     if transport == "live" and method in ROUND_METHODS:
         raise ValueError("Live arrivals require Auto, Compact SVD, or Dense SVD.")
     if transport == "live" and settings["outages"] != "none":
         raise ValueError("Seeded outages are available in trace mode. Live arrivals use actual timeouts.")
     dataset = settings["dataset-dir"]
-    if model == "tinystories" and "dataset-dir" not in request:
+    if model in DOLLY_MODELS and "dataset-dir" not in request:
         dataset = next(iter(prepared_dolly_splits(root)), "")
     if not isinstance(dataset, str) or any(ord(char) < 32 for char in dataset):
         raise ValueError("Enter a local Dolly split directory.")
     if dataset:
-        if model != "tinystories":
+        if model not in DOLLY_MODELS:
             raise ValueError("Prepared Dolly splits require a TinyStories model.")
         path = (root / Path(dataset).expanduser()).resolve()
         if not all((path / file).is_file() for file in ("dataset.jsonl", "splits.json")):
             raise ValueError("The Dolly split directory needs dataset.jsonl and splits.json.")
         settings["dataset-dir"] = str(path)
-    elif model == "tinystories":
+    elif model in DOLLY_MODELS:
         raise ValueError("Select a prepared Dolly split directory for TinyStories training.")
+    if model == LLAMA_MODEL:
+        if settings["max-length"] > 256:
+            raise ValueError("TinyStories LLaMA supports a maximum sequence length of 256.")
+        detected = prepared_llama_paths(root) if not {"llama-source", "llama-bundle"} <= request.keys() else {}
+        for key, label, files in (
+            ("llama-source", "LLaMA source", ("model.safetensors",)),
+            ("llama-bundle", "LLaMA bundle", LLAMA_FILES),
+        ):
+            value = request.get(key, detected.get(key, ""))
+            if not isinstance(value, str) or not value.strip() or any(ord(char) < 32 for char in value):
+                raise ValueError(f"Enter the {label} directory.")
+            directory = (root / Path(value).expanduser()).resolve()
+            missing = [name for name in files if not (directory / name).is_file()]
+            if missing:
+                raise ValueError(f"The {label} directory is missing {', '.join(missing)}.")
+            settings[key] = str(directory)
+    else:
+        settings["llama-source"] = settings["llama-bundle"] = ""
     return settings
 
 
@@ -133,6 +170,8 @@ def write_run_config(path: Path, settings: dict, telemetry_path: Path) -> None:
     values["checkpoint-path"] = str(path.with_name(CHECKPOINT_NAME))
     if settings["model"] == "tinystories":
         values["tinystories-demo"] = True
+    if settings["model"] == LLAMA_MODEL:
+        values["llama-adapters"] = str(path.with_name("adapters"))
     path.write_text(
         "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items()),
         encoding="utf-8",
@@ -208,7 +247,10 @@ class RunManager:
                 return {"run": None, "events": [], "logs": [], "active": active}
             reset = run_id != run.id
             details = describe(run) if describe else {
-                "checkpoint": run.status == "completed" and (run.directory / CHECKPOINT_NAME).is_file(),
+                "checkpoint": run.settings["model"] == "tinystories" and run.status == "completed"
+                and (run.directory / CHECKPOINT_NAME).is_file(),
+                "llama_adapter_path": str(run.directory / "adapters") if run.settings["model"] == LLAMA_MODEL
+                and (run.directory / "adapters" / "latest.json").is_file() else "",
                 "base_ready": False,
             }
             return {
@@ -386,8 +428,8 @@ def handler_for(manager: RunManager):
             url = urlsplit(self.path)
             if url.path == "/api/options":
                 splits = prepared_dolly_splits(manager.app.parent)
-                defaults = DEFAULTS | {"dataset-dir": splits[0] if splits else ""}
-                self.send_json({"defaults": defaults, "datasets": splits})
+                defaults = DEFAULTS | {"dataset-dir": splits[0] if splits else ""} | prepared_llama_paths(manager.app.parent)
+                self.send_json({"defaults": defaults, "datasets": splits, "models": MODELS, "methods": FLOWER_METHODS})
             elif self.inference_get(url.path):
                 return
             elif url.path == "/api/run":

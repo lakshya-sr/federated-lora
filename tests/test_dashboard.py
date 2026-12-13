@@ -32,6 +32,8 @@ class DashboardTests(unittest.TestCase):
                     self.assertIn(b'href="#massive"', page)
                     self.assertIn(b'src="/massive.js"', page)
                     self.assertIn(b'src="/charts.js"', page)
+                    self.assertIn(b'id="quick-method"', page)
+                    self.assertIn(b'id="quick-model"', page)
                     for chart in (b'quality-chart', b'training-progress-chart', b'class-quality-chart', b'class-progress-chart'):
                         self.assertIn(b'id="' + chart + b'"', page)
                     with urlopen(address + "/charts.js", timeout=5) as response:
@@ -44,6 +46,11 @@ class DashboardTests(unittest.TestCase):
                         self.assertIn(b"#massive", response.read())
                     with urlopen(address + "/api/massive/options", timeout=5) as response:
                         self.assertEqual(json.load(response)["defaults"]["clients"], 3)
+                    with urlopen(address + "/api/options", timeout=5) as response:
+                        options = json.load(response)
+                        self.assertIn("stories-llama", options["models"])
+                        self.assertIn("tinystories-2k", options["models"])
+                        self.assertIn("flexlora", options["methods"])
                     with urlopen(address + "/api/massive/run", timeout=5) as response:
                         self.assertIsNone(json.load(response)["run"])
                     with self.assertRaises(HTTPError) as error:
@@ -92,6 +99,43 @@ class DashboardTests(unittest.TestCase):
             config = root / "run.toml"
             write_run_config(config, settings, root / "events.jsonl")
             self.assertTrue(tomllib.loads(config.read_text())["tinystories-demo"])
+
+    def test_dashboard_sends_selected_tinystories_profile_and_method_to_flower(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            split = root / "outputs" / "dolly-seed17"
+            split.mkdir(parents=True)
+            for name in ("dataset.jsonl", "splits.json"):
+                (split / name).touch()
+            source, bundle = (root / "outputs" / "llama" / name for name in ("hf", "bundle"))
+            source.mkdir(parents=True)
+            bundle.mkdir()
+            (source / "model.safetensors").touch()
+            for name in ("base.json", "base_weights.npz", "config.json", "tokenizer.json"):
+                (bundle / name).touch()
+            config = root / "run.toml"
+            for model, method in (("tinystories-2k", "flexlora"), ("stories-llama", "fedit")):
+                settings = validate_settings({"model": model, "method": method}, root)
+                write_run_config(config, settings, root / "events.jsonl")
+                values = tomllib.loads(config.read_text())
+                self.assertEqual(values["model"], model)
+                self.assertEqual(values["method"], method)
+                self.assertEqual(values["dataset-dir"], str(split))
+                self.assertNotIn("tinystories-demo", values)
+                if model == "stories-llama":
+                    self.assertEqual(values["llama-source"], str(source))
+                    self.assertEqual(values["llama-bundle"], str(bundle))
+                    self.assertEqual(values["llama-adapters"], str(root / "adapters"))
+                else:
+                    self.assertEqual(values["llama-source"], "")
+                    self.assertNotIn("llama-adapters", values)
+            with self.assertRaisesRegex(ValueError, "requires FP32"):
+                validate_settings({"model": "stories-llama", "precision-profile": "fp16"}, root)
+            with self.assertRaisesRegex(ValueError, "maximum sequence length of 256"):
+                validate_settings({"model": "stories-llama", "max-length": 512}, root)
+            (bundle / "tokenizer.json").unlink()
+            with self.assertRaisesRegex(ValueError, "bundle directory is missing tokenizer.json"):
+                validate_settings({"model": "stories-llama", "llama-source": str(source), "llama-bundle": str(bundle)}, root)
 
     def test_worker_progress_is_reported_without_changing_the_adapter(self):
         profile = device_profiles()[0]

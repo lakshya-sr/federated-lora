@@ -3,6 +3,9 @@
 const form = $("settings-form");
 const field = (name) => form.elements.namedItem(name);
 const deviceKeys = ["device-ranks", "device-steps", "device-delays"];
+const quickFields = ["model", "method", "transport-mode"];
+const llamaModel = "stories-llama";
+const dollyModels = new Set(["tinystories", "tinystories-2k", llamaModel]);
 const deviceCount = 5;
 const clientNumber = (id) => String(Number(id) + 1).padStart(2, "0");
 const deviceName = (id) => `Device ${clientNumber(id)}`;
@@ -24,6 +27,7 @@ const outcomes = {
 const errorOutcomes = new Set(["dropped", "expired", "invalid", "missing", "client-error", "timed-out", "dispatch-rejected"]);
 
 let defaults;
+let models;
 let run = null;
 let connected = false;
 let busy = false;
@@ -222,6 +226,7 @@ function readSettings() {
     settings[deviceKeys[i]] = Array.from({ length: deviceCount }, (_, device) => Number(field(`${prefix}-${device}`).value));
   }
   if (settings["transport-mode"] === "live") settings.outages = "none";
+  if (settings.model !== llamaModel) settings["llama-source"] = settings["llama-bundle"] = "";
   return settings;
 }
 
@@ -244,23 +249,30 @@ function syncSettings(event) {
   if (live && !buffered(field("method").value, live)) field("method").value = "compact";
   for (const option of field("method").options) option.disabled = live && !buffered(option.value, live);
   const method = field("method").value;
-  if (model === "fixture") field("precision-profile").value = "fp32";
-  const showDataset = model === "tinystories";
+  const llama = model === llamaModel;
+  const fp32Only = model === "fixture" || llama;
+  if (fp32Only) field("precision-profile").value = "fp32";
+  const showDataset = dollyModels.has(model);
   if (!showDataset) field("dataset-dir").value = "";
   else if (!field("dataset-dir").value && event?.target.name === "model") {
     field("dataset-dir").value = defaults["dataset-dir"];
   }
   field("dataset-dir").required = showDataset;
   $("dataset-setting").hidden = !showDataset;
-  field("precision-profile").disabled = model === "fixture";
+  field("precision-profile").disabled = fp32Only;
+  const maxLength = field("max-length");
+  maxLength.max = llama ? 256 : 2048;
+  if (llama && Number(maxLength.value) > 256) maxLength.value = 256;
   field("dropout-rate").disabled = field("outages").value === "none";
-  for (const label of form.querySelectorAll("[data-trace], [data-live], [data-buffered], [data-lm]")) {
+  for (const label of form.querySelectorAll("[data-trace], [data-live], [data-buffered], [data-lm], [data-llama]")) {
     label.hidden = (label.hasAttribute("data-trace") && live)
       || (label.hasAttribute("data-live") && !live)
       || (label.hasAttribute("data-buffered") && !buffered(method, live))
-      || (label.hasAttribute("data-lm") && model === "fixture");
+      || (label.hasAttribute("data-lm") && model === "fixture")
+      || (label.hasAttribute("data-llama") && !llama);
     for (const input of label.querySelectorAll("input, select")) {
       input.disabled = label.hidden || (input.name === "dropout-rate" && field("outages").value === "none");
+      if (label.hasAttribute("data-llama")) input.required = llama;
     }
   }
   for (let i = 0; i < deviceCount; i += 1) {
@@ -279,6 +291,14 @@ function syncSettings(event) {
       : !buffered(method, live) ? "This method uses synchronous rounds. Device reply delays do not apply."
       : live ? "Reply delay equals this multiplier times the reply delay unit."
         : "Reply delay is measured in logical ticks and also drives capability-correlated outages.";
+  for (const key of quickFields) {
+    const source = field(key);
+    const quick = $(`quick-${key}`);
+    for (const [index, option] of [...source.options].entries()) {
+      quick.options[index].disabled = option.disabled;
+    }
+    quick.value = source.value;
+  }
 }
 
 function renderDevices(settings) {
@@ -354,6 +374,8 @@ function renderAggregation(settings) {
   const cohort = merging || data.commit;
   const usesBuffer = buffered(settings.method, settings["transport-mode"] === "live");
   $("aggregation-method").textContent = aggregationLabel(settings, data.commit);
+  $("llama-artifacts").hidden = !run?.llama_adapter_path;
+  $("llama-artifact-path").textContent = run?.llama_adapter_path || "";
   $("buffer-label").textContent = usesBuffer ? "Buffered updates" : "Pending round updates";
   $("buffer-value").textContent = usesBuffer ? `${data.buffer.size} / ${settings["buffer-size"]}` : data.buffer.size;
   $("merge-time").textContent = duration(data.commit?.aggregation_seconds);
@@ -396,8 +418,7 @@ function renderOverview() {
   if (!defaults || !data) return;
   const settings = run?.settings || readSettings();
   const [metric, label, subtitle] = metricFor(settings);
-  const model = { tinystories: "TinyStories training", "gpt-neo": "GPT-Neo training", fixture: "Fixture training" }[settings.model];
-  $("overview-title").textContent = model;
+  $("overview-title").textContent = models[settings.model] || "Federated training";
   $("overview-profile").textContent = ["Flower", modeName(settings), aggregationLabel(settings, data.commit)].join(" · ");
   const active = running() ? data.devices.filter((d) => ["Training", "Reply pending", "Uploading"].includes(d.status)).length : 0;
   $("run-status").textContent = run ? titleCase(run.status) : "Idle";
@@ -469,6 +490,7 @@ function renderControls() {
     }
   }
   $("settings-fields").disabled = running();
+  $("quick-settings").disabled = running() || busy || !connected || !defaults;
   $("settings-lock").hidden = !running();
   for (const button of [$("reset"), ...document.querySelectorAll(".preset")]) button.disabled = running() || !defaults;
   const connection = $("connection");
@@ -636,6 +658,18 @@ async function initialize() {
   try {
     const options = await request("/api/options");
     defaults = options.defaults;
+    models = options.models;
+    field("model").replaceChildren(...Object.entries(models).map(([value, label]) => new Option(label, value)));
+    field("method").replaceChildren(...options.methods.map((method) => new Option(methods[method] || "Auto", method)));
+    for (const key of quickFields) {
+      const quick = $(`quick-${key}`);
+      quick.replaceChildren(...[...field(key).options].map((option) => option.cloneNode(true)));
+      quick.onchange = () => {
+        const source = field(key);
+        source.value = quick.value;
+        source.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+    }
     $("datasets").replaceChildren(...options.datasets.map((path) => new Option(path)));
     configureProfileFields();
     loadSettings(defaults);
