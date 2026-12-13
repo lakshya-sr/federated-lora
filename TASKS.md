@@ -6,7 +6,7 @@ These items are independent starting points for future conversations. Pick one b
 | --- | --- | --- |
 | `CLIENT-01` | Fine-tune pretrained TinyStories LLaMA on lightweight clients | Verified locally, footprint target open |
 | `DEVICE-01` | Verify TinyStories on physical devices | Pending access to an ARM64 Android phone and a second host |
-| `RELEASE-01` | Package and smoke-test the optimized client | Ready for a local build. Hosted builds need a configured remote and workflow run |
+| `RELEASE-01` | Package and smoke-test the optimized client | Lightweight ARM64 package built and tested under QEMU. Hosted builds need a configured remote and workflow run |
 | `PERF-01` | Profile and reduce cold-start latency | Verified locally on TCP and Flower |
 | `FED-01` | Compare synchronous and buffered compact SVD under identical workloads | Ready |
 | `EVAL-01` | Extend the dropout sweep to complete holdouts | Ready after choosing a runtime budget |
@@ -23,7 +23,7 @@ Use the [Android guide](scripts/client_binary/ANDROID.md) with an ARM64 phone an
 
 ## RELEASE-01 · Optimized standalone client
 
-Build the CPU client from the optimized source, then run the existing packaging smoke test on Linux x86-64 and ARM64 Debian. Verify that the packaged client uploads and that the server saves a committed TinyStories adapter. Record the source commit, architecture, size, checksums, and emulation or hardware used. See the [build and smoke commands](scripts/client_binary/README.md).
+The lightweight `stories-llama` build for Linux ARM64 uses the NumPy client at revision `cea3b03` and produces a 56.10 MiB standalone archive. The packaged client completed a rank-8 FP32 LLaMA step and uploaded a 216 KiB adapter under Debian 13 ARM64 emulation. The TCP server committed version 1 and published both adapter formats. Physical-device testing remains under DEVICE-01. [Build and smoke commands](scripts/client_binary/README.md#build-the-lightweight-llama-client) · [ARM64 release](outputs/client-arm64/stories-llama/README.md)
 
 ## PERF-01 · Cold startup
 

@@ -14,7 +14,8 @@ sys.path.insert(0, str(SCRIPTS))
 from fedlora.demos.processes import listening_port
 
 
-def smoke(binary: Path, model: str) -> None:
+def smoke(binary: Path, model: str, *, llama_source: Path | None = None,
+          llama_bundle: Path | None = None, runner: Path | None = None) -> None:
     with tempfile.TemporaryDirectory(prefix="fedlora client ") as directory:
         root = Path(directory)
         client_dir = root / "client"
@@ -34,20 +35,29 @@ def smoke(binary: Path, model: str) -> None:
             "--ticks", "1", "--events", str(events), "--join-timeout", "180", "--reply-timeout", "180",
             "--shutdown-grace", "3",
         ]
-        client_args = ["--host", "127.0.0.1", "--id", "binary-smoke", "--rank", "2", "--steps", "1"]
-        if model == "tinystories":
+        rank = "8" if model == "stories-llama" else "2"
+        client_args = ["--host", "127.0.0.1", "--id", "binary-smoke", "--rank", rank, "--steps", "1"]
+        if model in ("tinystories", "stories-llama"):
+            short = model == "stories-llama"
             row = json.dumps({
-                "instruction": "Write a short story about a cat.",
+                "instruction": "Continue the story." if short else "Write a short story about a cat.",
                 "context": "",
-                "response": "The cat found a red ball and carried it home.",
+                "response": "A cat slept." if short else "The cat found a red ball and carried it home.",
                 "category": "creative_writing",
             }) + "\n"
             shard = client_dir / "train.jsonl"
             shard.write_text(row, encoding="utf-8")
             validation = root / "validation.jsonl"
             validation.write_text(row, encoding="utf-8")
-            command += ["--validation-file", str(validation), "--max-length", "96", "--eval-max-examples", "1"]
+            context = "16" if short else "96"
+            command += ["--validation-file", str(validation), "--max-length", context, "--eval-max-examples", "1"]
             client_args += ["--train-file", shard.name]
+        if model == "stories-llama":
+            if llama_source is None or llama_bundle is None:
+                raise ValueError("stories-llama requires the source checkpoint and an exported base bundle")
+            command += ["--method", "fedit", "--llama-source", str(llama_source), "--llama-bundle", str(llama_bundle),
+                        "--llama-adapters", str(root / "adapters")]
+            client_args += ["--llama-bundle", str(llama_bundle)]
         with logs.open("wb") as stream:
             server = subprocess.Popen(
                 command, cwd=root, env=environment | {"PYTHONPATH": str(SCRIPTS)},
@@ -55,8 +65,9 @@ def smoke(binary: Path, model: str) -> None:
             )
         try:
             port = listening_port(events, server, timeout=90)
+            launcher = [str(runner), str(executable)] if runner else [str(executable)]
             result = subprocess.run(
-                [str(executable), *client_args, "--port", str(port), "--reconnect-timeout", "10"],
+                [*launcher, *client_args, "--port", str(port), "--reconnect-timeout", "10"],
                 cwd=client_dir, env=environment, capture_output=True, text=True, timeout=260,
             )
             if result.returncode:
@@ -70,6 +81,14 @@ def smoke(binary: Path, model: str) -> None:
                 raise RuntimeError("The server did not commit the packaged client's update.")
             if model != "fixture" and not any(row.get("supervised_tokens", 0) for row in records):
                 raise RuntimeError("The packaged client did not train on any supervised tokens.")
+            if model == "stories-llama":
+                published = root / "adapters"
+                manifest = json.loads((published / "latest.json").read_text(encoding="utf-8"))
+                version = published / manifest["directory"]
+                if manifest["version"] != 1 or any(
+                    (version / name).stat().st_size == 0 for name in ("global_lora.npz", "global_lora.gguf")
+                ):
+                    raise RuntimeError("The server did not publish both version-1 LLaMA adapters.")
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             print(logs.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
             raise
@@ -87,6 +106,16 @@ def smoke(binary: Path, model: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--model", choices=("fixture", "gpt-neo", "tinystories"), default="tinystories")
+    parser.add_argument("--model", choices=("fixture", "gpt-neo", "tinystories", "stories-llama"), default="tinystories")
+    parser.add_argument("--llama-source", type=Path)
+    parser.add_argument("--llama-bundle", type=Path)
+    parser.add_argument("--runner", type=Path, help="optional executable that runs the copied binary")
     args = parser.parse_args()
-    smoke(args.binary.resolve(strict=True), args.model)
+    if args.model == "stories-llama" and (args.llama_source is None or args.llama_bundle is None):
+        parser.error("--model stories-llama requires --llama-source and --llama-bundle")
+    smoke(
+        args.binary.resolve(strict=True), args.model,
+        llama_source=args.llama_source.resolve(strict=True) if args.llama_source else None,
+        llama_bundle=args.llama_bundle.resolve(strict=True) if args.llama_bundle else None,
+        runner=args.runner.resolve(strict=True) if args.runner else None,
+    )

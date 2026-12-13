@@ -66,3 +66,37 @@ bash scripts/client_binary/build_arm64.sh
 
 The build writes `outputs/client-arm64/fedlora-client-linux-arm64.tar`.
 On its first launch this build extracts the runtime into a user cache.
+
+### Build the lightweight LLaMA client
+
+Use the same PEX and Science tools with the `stories-llama` build profile.
+
+```sh
+bash scripts/client_binary/build_arm64.sh outputs/client-arm64/stories-llama stories-llama
+```
+
+The build writes `fedlora-stories-llama-client-linux-arm64.tar` in the
+specified directory. It bundles Python, NumPy, and Tokenizers for TCP training.
+The binary defaults to the portable ARMv8 OpenBLAS kernel. An explicit
+`OPENBLAS_CORETYPE` overrides that setting.
+Copy one local Dolly JSONL shard and the exported LLaMA training bundle to
+the device. The training client reads `base.json`, `base_weights.npz`,
+`config.json`, and `tokenizer.json` from the bundle.
+
+```sh
+tar -xf fedlora-stories-llama-client-linux-arm64.tar
+./fedlora-client --host 192.168.1.20 --port 5100 --id arm64-01 \
+  --train-file client-001.jsonl --llama-bundle ./bundle --rank 8 --steps 2
+```
+
+The server must run the [pretrained LLaMA profile](../fedlora/demos/README.md#pretrained-tinystories-llama-on-lightweight-clients).
+On an ARM64 Android phone, run the Linux binary inside Debian as described
+in the [Termux guide](ANDROID.md).
+
+To smoke-test the archive on ARM64, run from the repository root. Pass
+`--runner` with the path to an emulator launcher when testing on x86-64.
+
+```sh
+python scripts/client_binary/smoke.py outputs/client-arm64/stories-llama/fedlora-client \
+  --model stories-llama --llama-source path/to/hf --llama-bundle path/to/bundle
+```

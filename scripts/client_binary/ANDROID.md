@@ -21,6 +21,11 @@ The architecture command should print `aarch64`. Debian runs in Termux using
 
 ## 2. Copy and unpack the client
 
+For the lightweight `stories-llama` client, use
+`fedlora-stories-llama-client-linux-arm64.tar` in the commands below. After
+the fixture check, follow the [LLaMA launch instructions](README.md#build-the-lightweight-llama-client)
+with a local model bundle and JSONL shard.
+
 Download `fedlora-client-linux-arm64.tar` to the phone's **Downloads** folder.
 Allow about 2 GiB of free storage for Debian, the archive copies, and the
 runtime cache created by the first launch.
