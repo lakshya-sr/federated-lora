@@ -209,6 +209,35 @@ and telemetry.
 Settings and raw run records are stored in `outputs/dashboard/<run-id>/`.
 Use `--port` to change the dashboard port or `--output` to change this directory.
 
+#### Launch local TCP clients from the dashboard
+
+Open **Local TCP** in the dashboard navigation. The default configuration
+starts the NumPy fixture with three clients and two jobs per client. Change
+the model, aggregation method, job budget, or seed in **Server configuration**.
+Under **Advanced server settings**, port `0` lets the OS choose a free loopback
+port. Add or remove clients in **Client roster** and edit their IDs, ranks,
+steps, precision, reply delays, and upload dropout. FedIT and FFA-LoRA use
+rank 8 for every client.
+
+For pretrained TinyStories, enter a validation JSONL and a training JSONL for
+each client. For TinyStories LLaMA, also enter the source and exported bundle
+directories. Paths refer to the machine running the dashboard and can be
+relative to the repository root. The dashboard launches one server and waits
+for every configured client to register. Select **Stop run** to stop the group.
+
+The **Client progress** table shows each device's latest job and uploads.
+The run writes `config.json`, `events.jsonl`, and `tcp.log` under
+`outputs/dashboard/local-tcp/<run-id>/` by default. TinyStories saves its
+checkpoint there, and LLaMA publishes NPZ and GGUF files in `adapters/`.
+Download the configuration and events from the run view.
+
+A browser run with three different client profiles completed two rounds and
+recorded six uploads. A second run stopped all local processes. The checks
+also covered downloads and the 390-pixel-wide layout. One-job TCP runs
+completed for synthetic GPT-Neo, pretrained TinyStories, and LLaMA, with
+the expected checkpoint and adapter files.
+[Browser verification](outputs/local-tcp-dashboard/browser-check.json) · [Model verification](outputs/local-tcp-dashboard/models/verification.json)
+
 #### Chat with a model
 
 Start the standalone inference interface and open

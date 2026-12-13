@@ -26,6 +26,7 @@ from .aggregation import FIXED_RANK_METHODS, FLOWER_METHODS, ROUND_METHODS
 from .demos.llama import MODEL as LLAMA_MODEL
 from .demos.massive import console as massive_demo
 from .demos.processes import terminate
+from .distributed import local_console
 from .inference.http import CHAT_LOG, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
 from .checkpoint import CHECKPOINT_NAME
 from .profiles import OUTAGE_PATTERNS, PRECISION_PROFILES, configure_devices, device_profiles
@@ -408,7 +409,9 @@ class RunManager:
 
 def handler_for(manager: RunManager):
     assets = chat_assets(STATIC / "index.html", STATIC / "styles.css")
-    for script in ("app.js", "charts.js"):
+    page, kind = assets["/"]
+    assets["/"] = (page.replace(b"<!-- LOCAL_TCP_PANEL -->", (STATIC / "local_tcp.html").read_bytes()), kind)
+    for script in ("app.js", "charts.js", "local_tcp.js"):
         assets[f"/{script}"] = ((STATIC / script).read_bytes(), "text/javascript; charset=utf-8")
     massive_demo.add_assets(assets)
 
@@ -436,7 +439,7 @@ def handler_for(manager: RunManager):
                 return
             elif url.path == "/api/run":
                 self.send_snapshot(url.query)
-            elif massive_demo.get(self, manager, url):
+            elif massive_demo.get(self, manager, url) or local_console.get(self, manager, url):
                 return
             elif url.path in ("/api/export/events", "/api/export/log"):
                 data = manager.snapshot()
@@ -469,7 +472,7 @@ def handler_for(manager: RunManager):
                     manager.start(payload)
                 elif self.path == "/api/stop":
                     manager.cancel("flower")
-                elif massive_demo.post(self, manager, self.path, payload):
+                elif massive_demo.post(self, manager, self.path, payload) or local_console.post(self, manager, self.path, payload):
                     return
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)

@@ -67,6 +67,15 @@ for saved adapters, results, and offline runs.
 
 ## Run local TCP clients
 
+Open **Local TCP** in the training dashboard to start a loopback server and a
+custom roster of local clients. The default roster has three clients. Set
+each client's ID, rank, steps, precision, reply delay, and dropout. Select a
+model and aggregation method in **Server configuration**, then click
+**Start run**. The view shows registration, uploads, and adapter versions,
+and lets you download the run configuration and events.
+See the [Local TCP dashboard guide](STATE.md#launch-local-tcp-clients-from-the-dashboard)
+for model inputs and saved files.
+
 With a fixture server already listening on port 5100, launch three clients
 from the repository root.
 

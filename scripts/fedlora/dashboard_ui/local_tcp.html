@@ -1,0 +1,95 @@
+<section id="local-tcp" class="view" aria-labelledby="tcp-title" data-runtime="TCP runtime" data-mode="Local processes" data-footer="Local TCP training" hidden>
+  <div class="page-header run-hero">
+    <div>
+      <h1 id="tcp-title">Local TCP clients</h1>
+      <p>Configure and launch a loopback training server with your own client roster.</p>
+    </div>
+    <div class="actions">
+      <button id="tcp-stop" class="button secondary" type="button" hidden><span class="stop-icon" aria-hidden="true"></span>Stop run</button>
+      <button id="tcp-start" class="button primary" type="submit" form="tcp-config" disabled><span class="play-icon" aria-hidden="true"></span>Start run</button>
+    </div>
+  </div>
+
+  <p class="notice" id="tcp-error" role="alert" hidden></p>
+  <p class="notice informational" id="tcp-busy" hidden>Stop or finish the active dashboard run before starting a Local TCP run.</p>
+
+  <div class="metric-grid">
+    <article class="card metric"><div class="metric-label">Run status</div><strong id="tcp-status" role="status">Idle</strong><small id="tcp-address">Server address pending</small></article>
+    <article class="card metric"><div class="metric-label">Registered clients</div><strong id="tcp-registered">—</strong><small>TCP connections in this run</small></article>
+    <article class="card metric"><div class="metric-label">Client uploads</div><strong id="tcp-uploads">—</strong><small>Adapter replies received</small></article>
+    <article class="card metric"><div class="metric-label">Adapter version</div><strong id="tcp-version">—</strong><small id="tcp-validation">Waiting for evaluation</small></article>
+  </div>
+
+  <form id="tcp-config">
+    <fieldset id="tcp-fields" disabled>
+      <article class="card tcp-card">
+        <header class="panel-header"><h2>Server configuration</h2></header>
+        <div class="tcp-fields" id="tcp-server">
+          <label>Model<select name="model"></select></label>
+          <label>Aggregation<select name="method"></select></label>
+          <label>Jobs per client<input name="ticks" type="number" min="1" max="100" required></label>
+          <label>Seed<input name="seed" type="number" min="0" max="4294967295" required></label>
+          <details class="tcp-wide">
+            <summary>Advanced server settings</summary>
+            <div class="tcp-fields tcp-extra">
+              <label>Loopback port<input name="port" type="number" min="0" max="65535" required><small>0 picks an available port</small></label>
+              <label>Buffer size<input name="buffer-size" type="number" min="1" max="16" required></label>
+              <label>Buffer wait (s)<input name="buffer-wait" type="number" min="0" max="300" step="any" required></label>
+              <label>Reply timeout (s)<input name="reply-timeout" type="number" min="0.1" max="3600" step="any" required></label>
+              <label data-tcp-data>Context length<input name="max-length" type="number" min="16" max="2048" required></label>
+              <label data-tcp-data>Validation examples<input name="eval-max-examples" type="number" min="0" max="100000" required><small>0 uses the full holdout</small></label>
+              <label data-tcp-data>Learning rate<input name="learning-rate" type="number" min="0.00000001" max="1" step="any" required></label>
+            </div>
+          </details>
+          <label class="tcp-wide" data-tcp-data>Validation JSONL<input name="validation-file" type="text" placeholder="path/to/validation.jsonl" required></label>
+          <label class="tcp-wide" data-tcp-llama>LLaMA source directory<input name="llama-source" type="text" required></label>
+          <label class="tcp-wide" data-tcp-llama>LLaMA bundle directory<input name="llama-bundle" type="text" required></label>
+        </div>
+      </article>
+
+      <article class="card tcp-card">
+        <header class="panel-header">
+          <div><h2>Client roster</h2><p id="tcp-roster-count"></p></div>
+          <div class="actions">
+            <button id="tcp-reset" class="button ghost small" type="button">Reset defaults</button>
+            <button id="tcp-add" class="button secondary small" type="button">Add client</button>
+          </div>
+        </header>
+        <div id="tcp-roster"></div>
+      </article>
+    </fieldset>
+  </form>
+
+  <template id="tcp-client-template">
+    <div class="tcp-client tcp-fields" role="group">
+      <label>Device ID<input name="id" type="text" maxlength="64" pattern="[A-Za-z0-9_.\-]+" required></label>
+      <label>Rank<select name="rank"></select></label>
+      <label>Local steps<input name="steps" type="number" min="1" max="64" required></label>
+      <label>Precision<select name="precision"></select></label>
+      <label data-tcp-synthetic>Local examples<input name="examples" type="number" min="1" max="1000000" required></label>
+      <label>Reply delay (s)<input name="reply-delay" type="number" min="0" max="300" step="any" required></label>
+      <label>Upload dropout (%)<input name="dropout-rate" type="number" min="0" max="100" step="any" required></label>
+      <div class="tcp-remove"><button class="button ghost small" type="button">Remove</button></div>
+      <label class="tcp-wide" data-tcp-data>Training shard JSONL<input name="train-file" type="text" placeholder="path/to/client-train.jsonl" required></label>
+    </div>
+  </template>
+
+  <article class="card tcp-card" id="tcp-progress" hidden>
+    <header class="panel-header">
+      <div><h2>Client progress</h2><p id="tcp-run-id"></p></div>
+      <div class="actions">
+        <a class="button ghost small" href="/api/local-tcp/config" download>Download config</a>
+        <a class="button ghost small" href="/api/local-tcp/events" download>Download events</a>
+      </div>
+    </header>
+    <div class="table-scroll">
+      <table><thead><tr><th scope="col">Device</th><th scope="col">Rank</th><th scope="col">Latest job</th><th scope="col">Uploads</th><th scope="col">Status</th></tr></thead><tbody id="tcp-client-status"></tbody></table>
+    </div>
+    <p class="field-note inset" id="tcp-artifact" hidden></p>
+  </article>
+
+  <details class="card tcp-card tcp-log" id="tcp-output" hidden>
+    <summary>Process log</summary>
+    <pre id="tcp-log" tabindex="0" aria-label="Local TCP process log"></pre>
+  </details>
+</section>

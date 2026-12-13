@@ -44,6 +44,10 @@ h1, h2, p, dl, dd { margin: 0; }
 .icon-overview::before, .icon-overview::after { content: ""; position: absolute; background: currentColor; }
 .icon-overview::before { top: 0; bottom: 0; left: 5px; width: 1px; }
 .icon-overview::after { right: 0; left: 5px; top: 5px; height: 1px; }
+.icon-tcp { background: linear-gradient(currentColor, currentColor) center / 1px 100% no-repeat; }
+.icon-tcp::before, .icon-tcp::after { content: ""; position: absolute; left: 0; right: 0; height: 6px; border: 1px solid currentColor; border-radius: 2px; background: var(--rail); }
+.icon-tcp::before { top: 0; }
+.icon-tcp::after { bottom: 0; }
 .icon-settings { background: linear-gradient(currentColor, currentColor) 0 3px / 100% 1px, linear-gradient(currentColor, currentColor) 0 11px / 100% 1px; background-repeat: no-repeat; }
 .icon-settings::before, .icon-settings::after { position: absolute; content: ""; width: 4px; height: 5px; border: 1px solid currentColor; border-radius: 1px; background: var(--rail); }
 .icon-settings::before { left: 3px; top: 0; }
@@ -212,7 +216,7 @@ dialog .inset { padding-top: 13px; }
   .workspace, .topbar { padding-left: 13px; padding-right: 13px; }
   .export { font-size: .82rem; }
 }
-@media (max-width: 500px) {
+@media (max-width: 560px) {
   .rail nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .rail nav a { white-space: normal; padding: 3px 5px; font-size: .76rem; }
   .rail nav .nav-icon { flex: 0 0 15px; }
@@ -421,3 +425,19 @@ nav a[aria-current="page"] .icon-chat { background: #26201f; }
   .quick-settings label:first-of-type { grid-column: 1 / -1; }
   .quick-settings .button { grid-column: 1 / -1; }
 }
+
+#tcp-fields { min-width: 0; }
+.tcp-card { margin-bottom: 16px; }
+.tcp-card .panel-header { flex-wrap: wrap; }
+.tcp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 12px; }
+#tcp-server, .tcp-client { padding: 14px 20px; }
+.tcp-client { border-top: 1px solid var(--border); }
+.tcp-wide { grid-column: 1 / -1; }
+.tcp-extra { margin-top: 12px; }
+.tcp-remove { display: flex; align-items: end; justify-content: flex-end; }
+.tcp-log summary, #tcp-server summary { cursor: pointer; }
+.tcp-log summary { padding: 16px 20px; }
+.tcp-log pre { margin: 0; max-height: 26rem; overflow: auto; padding: 0 20px 16px; color: var(--muted); white-space: pre-wrap; font: .82rem/1.6 var(--mono); }
+.tcp-fields label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: .875rem; }
+.tcp-fields small { color: var(--subtle); }
+.tcp-log pre, #tcp-artifact, #tcp-error { overflow-wrap: anywhere; }
