@@ -1,6 +1,6 @@
 # Planned tasks
 
-Use these task IDs with the handoff in [PROJECT_STATE.md](PROJECT_STATE.md). Statuses reflect verification through 13 December 2026.
+Use these task IDs with the handoff in [STATE.md](STATE.md). Statuses reflect verification through 13 December 2026.
 
 | ID | Task | Status |
 | --- | --- | --- |
@@ -13,17 +13,17 @@ Use these task IDs with the handoff in [PROJECT_STATE.md](PROJECT_STATE.md). Sta
 
 ## CLIENT-01 · NumPy LoRA and GGUF inference
 
-The pretrained `stories-llama` profile uses frozen base weights, FP32 NumPy LoRA training, and llama.cpp inference. A two-client TCP run, a five-node Flower run, an adapter reload check, and a clean TCP client import audit passed locally. The earlier inference-capable environment used approximately 114 MiB of installed Python dependencies plus the glibc runtime. The approximately 24 MB installed dependency target and 1B+ model scaling remain open. [Setup](scripts/fedlora/demos/README.md#pretrained-tinystories-llama-on-lightweight-clients) · [Verification report](outputs/numpy-client/README.md)
+The pretrained `stories-llama` profile uses frozen base weights, FP32 NumPy LoRA training, and llama.cpp inference. A two-client TCP run, a five-node Flower run, an adapter reload check, and a clean TCP client import audit passed locally. The earlier inference-capable environment used approximately 114 MiB of installed Python dependencies plus the glibc runtime. The approximately 24 MB installed dependency target and 1B+ model scaling remain open. [Setup](STATE.md#pretrained-tinystories-llama-on-lightweight-clients) · [Verification report](outputs/numpy-client/README.md)
 
 The direct GGUF writer produces compatible FP32 Q and V adapters from NumPy factors. Both trained adapter versions and grouped-query fixtures at ranks 2 and 8 matched the reference GGUF byte for byte. llama.cpp loaded both trained versions. [Direct exporter verification](outputs/application-profile/DIRECT_GGUF.md)
 
 ## DEVICE-01 · Physical multi-device run
 
-Use the `RELEASE-01` archive on an ARM64 phone running Debian in Termux. With the training server on the same LAN, confirm the fixture handshake, then run `stories-llama` with a prepared model bundle and a local Dolly shard. Exercise Start, progress, upload acknowledgement, and Stop in the local UI. For a transient disconnect test, restore connectivity within the same client session and record duplicate suppression, accepted updates, and server commits. Record device model, peak RSS, launch-to-first-upload time, warm step times, and final adapter version. [Android guide](scripts/client_binary/ANDROID.md) · [Client UI instructions](scripts/client_binary/README.md#control-a-client-in-the-browser)
+Use the `RELEASE-01` archive on an ARM64 phone running Debian in Termux. With the training server on the same LAN, confirm the fixture handshake, then run `stories-llama` with a prepared model bundle and a local Dolly shard. Exercise Start, progress, upload acknowledgement, and Stop in the local UI. For a transient disconnect test, restore connectivity within the same client session and record duplicate suppression, accepted updates, and server commits. Record device model, peak RSS, launch-to-first-upload time, warm step times, and final adapter version. [Android guide](STATE.md#run-the-arm64-client-on-android-with-termux) · [Client UI instructions](STATE.md#control-a-client-in-the-browser)
 
 ## RELEASE-01 · Optimized standalone client
 
-The latest Linux ARM64 archive is 56.10 MiB and includes the client web UI from revision `6c7d9fe`. The extracted executable completed a rank-8 FP32 LLaMA step at context 16 through the UI API under Debian 13 and QEMU. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. The earlier CLI-only archive remains available, and its context-32 TCP trial exceeded the QEMU smoke timeout. [Build and smoke commands](scripts/client_binary/README.md#build-the-lightweight-llama-client) · [Latest archive and checksum](outputs/client-arm64/stories-llama-web/README.md) · [Earlier CLI-only archive](outputs/client-arm64/stories-llama/README.md)
+The latest Linux ARM64 archive is 56.10 MiB and includes the client web UI from revision `6c7d9fe`. The extracted executable completed a rank-8 FP32 LLaMA step at context 16 through the UI API under Debian 13 and QEMU. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. The earlier CLI-only archive remains available, and its context-32 TCP trial exceeded the QEMU smoke timeout. [Build and smoke commands](STATE.md#build-the-lightweight-llama-client) · [Latest archive and checksum](outputs/client-arm64/stories-llama-web/README.md) · [Earlier CLI-only archive](outputs/client-arm64/stories-llama/README.md)
 
 Hosted release verification needs a configured Git remote and a workflow run. Physical-device verification is tracked under `DEVICE-01`.
 
