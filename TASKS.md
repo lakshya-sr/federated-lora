@@ -17,7 +17,7 @@ The pretrained `stories-llama` profile uses frozen base weights, FP32 NumPy LoRA
 
 The direct GGUF writer produces compatible FP32 Q and V adapters from NumPy factors. Both trained adapter versions and grouped-query fixtures at ranks 2 and 8 matched the reference GGUF byte for byte. llama.cpp loaded both trained versions. [Direct exporter verification](outputs/application-profile/DIRECT_GGUF.md)
 
-The dashboard's overview exposes model and aggregation choices. A five-client LLaMA 15M Flower run launched from the browser with FedIT and published version 1 in both NPZ and GGUF. [Dashboard verification](outputs/stability/dashboard-models/browser-check.json)
+The dashboard's overview exposes model and aggregation choices. A five-client LLaMA 15M Flower run launched from the browser with FedIT and published version 1 in both NPZ and GGUF. A five-client TinyStories 2K run with FlexLoRA saved its NPZ checkpoint. [LLaMA browser check](outputs/stability/dashboard-models/browser-check.json) · [TinyStories 2K browser check](outputs/stability/dashboard-models/tinystories-2k/browser-check.json) · [Local LLaMA client commands](STATE.md#launch-local-tinystories-llama-clients)
 
 ## DEVICE-01 · Native Termux on ARM64
 

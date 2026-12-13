@@ -46,6 +46,11 @@ and TCP runners. The low-precision and report extras have separate dependencies.
 The GitHub Actions workflow runs the regression suite and the TCP fixture
 without downloading model weights or datasets.
 
+For a dashboard rehearsal, choose the model, aggregation method, and
+execution mode under **Next run**. Use the [local TCP commands](STATE.md#run-independent-clients-over-tcp)
+when checking independent workers, and the [LLaMA launch example](STATE.md#launch-local-tinystories-llama-clients)
+when checking explicit device IDs, shards, and model bundle paths.
+
 For a release rehearsal, run MASSIVE once online to cache its model and data.
 Then use the cached files to check three seeds, confirm the dashboard can stop
 and start a run, and load the saved adapter in a fresh Python process.

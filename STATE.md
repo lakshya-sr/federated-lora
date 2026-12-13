@@ -77,10 +77,9 @@ flwr run ./scripts --stream \
   --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0"
 ```
 
-The Flower app sends adapter factors through its Message API and applies
-simulated outages and delays at the server after each training dispatch.
-Logical ticks make the outage trace independent of Ray scheduling. Populate
-the upstream source checkout only when you need to inspect or change Flower.
+The Flower app sends adapter factors through its Message API. In trace mode,
+logical ticks keep the simulated outage schedule independent of Ray scheduling.
+Populate the upstream source checkout when you need to inspect or change Flower.
 
 ```sh
 git submodule update --init flower
@@ -89,7 +88,7 @@ git submodule update --init flower
 #### Automatic aggregation in Flower
 
 Set `method="auto"` in Flower's run configuration or choose **Auto** under
-**Run settings → Aggregation policy** in the dashboard. For a five-client
+**Next run → Aggregation** on the overview. For a five-client
 fixture run in trace mode, use:
 
 ```sh
@@ -125,8 +124,8 @@ set the model, aggregation method, and execution mode directly on the overview.
 The model menu includes pretrained TinyStories GPT-Neo 3.75M, TinyStories 2K,
 TinyStories LLaMA 15M, and both smoke-test models. The console preselects the
 first prepared Dolly split under `outputs/`. Use **Advanced settings** to change
-the split, precision, sequence length, or device profiles. **Stop run** ends
-the current Flower run.
+the split, precision, sequence length, or device profiles. **Start run** launches
+the five local Flower clients. **Stop run** ends the current Flower run.
 
 For LLaMA 15M, choose FP32 and provide the pretrained source directory and
 exported bundle in **Advanced settings**. The dashboard can prefill these paths
@@ -134,10 +133,13 @@ when it finds sibling `hf/` and `bundle/` directories under one output folder.
 It publishes each run's adapters in its own `adapters/` directory, shown in
 the aggregation panel. See the [bundle preparation guide](#pretrained-tinystories-llama-on-lightweight-clients).
 
-**Fixture smoke test** runs the bundled NumPy task through real Flower clients
-against a seeded outage schedule. **Live arrivals** runs TinyStories with
-actual Flower reply timing and timeouts. Trace mode evaluates server commits,
-and live-arrival mode evaluates the beginning and end of the run.
+The **Fixture smoke test** preset selects the bundled NumPy task and seeded
+outage settings. Choose an execution mode under **Next run**.
+
+| Execution | What it controls |
+| --- | --- |
+| **Seeded trace** | Flower runs real client jobs in batches and applies seeded upload loss. Buffered methods use logical ticks for reply delays. The same settings and seed reproduce the outage schedule. The dashboard reports validation at server commits. |
+| **Live arrivals** | The server accepts replies as they arrive. A fast client can start another job as soon as it is eligible. Replies from older adapter versions can be discounted or expire. The dashboard reports baseline and final validation. Choose Auto, Compact SVD, or Dense SVD. |
 
 The full TinyStories demo applies the vocabulary projection only at supervised
 positions during Dolly training and evaluation. A worker reuses its loaded
@@ -196,9 +198,10 @@ Restart the dashboard process after updating the code so the browser and
 backend use the same version. If a previous process still holds the port,
 stop it or launch the updated dashboard with `--port 8766`.
 
-Completed dashboard runs with at least one TinyStories server commit
-save `global-adapter.npz` beside their other run records. Use **Chat with
-adapter** on the run overview or select a saved checkpoint in Chat.
+Completed TinyStories GPT-Neo 3.75M runs with a server commit save
+`global-adapter.npz` beside their other run records. Load it with **Chat with
+adapter** or select it in Chat. TinyStories 2K also saves an NPZ checkpoint.
+For LLaMA 15M, use the [published NPZ and GGUF adapters](#pretrained-tinystories-llama-on-lightweight-clients).
 
 Saved adapters default to **Story continuation** and **25% adapter strength**.
 The strength scales the saved LoRA update during inference. **Dolly instruction**
@@ -209,14 +212,14 @@ inference log.
 #### Receive live Flower replies
 
 The default `transport-mode="trace"` replays the seeded outage and delay
-schedule. Use `transport-mode="live"` with compact or dense SVD to keep
+schedule. Use `transport-mode="live"` with Auto, Compact SVD, or Dense SVD to keep
 training messages outstanding across model updates. Live mode uses actual
 reply arrivals and timeouts. The five nodes must register at startup.
 
 ```sh
 flwr run ./scripts --stream \
   --federation-config="num-supernodes=5 client-resources-num-cpus=1 client-resources-num-gpus=0 init-args-num-cpus=3" \
-  --run-config 'transport-mode="live" ticks=1 live-buffer-wait=0.6 live-reply-delay=4.0 max-staleness=4'
+  --run-config 'transport-mode="live" outages="none" ticks=1 live-buffer-wait=0.6 live-reply-delay=4.0 max-staleness=4'
 ```
 
 The optional demo delay holds each ClientApp reply after training for its
@@ -236,15 +239,20 @@ events include evaluation metrics.
 
 ### Run independent clients over TCP
 
-Install the project in the Python environment on the server and each client.
-The socket server and clients use TCP on loopback and on a LAN. The existing
-dashboard launches the five-client Flower simulation.
+The socket server and clients use TCP on loopback and on a LAN. For the
+fixture, use the [NumPy quick-start environment](README.md#quick-start).
+The dashboard's Flower run starts its own local Flower workers.
 
-Start a server, then start the seeded client launcher in another terminal.
+From the repository root, start a fixture server in one terminal and the
+seeded launcher in another.
 
 ```sh
-python -m fedlora.distributed.server --port 5100
-python -m fedlora.demos.random_clients --port 5100 --count 3 --seed 17
+# Terminal 1
+PYTHONPATH=scripts python -m fedlora.distributed.server --model fixture \
+  --port 5100 --min-clients 3 --max-clients 3 --ticks 2
+
+# Terminal 2
+PYTHONPATH=scripts python -m fedlora.demos.random_clients --port 5100 --count 3 --seed 17
 ```
 
 The launcher creates independent client processes with different ranks,
@@ -254,6 +262,8 @@ choice of three to five clients, or set it to a specific number. Set
 `--min-clients`, collects more registrations during `--join-window`, and
 uses that roster for the run. `--ticks` controls the per-client attempt budget
 for compact/dense SVD or the round count for the round-based methods.
+Adjust the client count and both server bounds together. For fixed-rank
+methods such as FedIT, start the clients with the required rank explicitly.
 
 To run on separate machines, bind the server to its LAN interface or
 `0.0.0.0` and pass the server's LAN IP on each client. Use a unique device ID
@@ -296,9 +306,10 @@ python -m fedlora.distributed.client --host 192.168.1.20 --port 5100 --id laptop
   --train-file client-001.jsonl --rank 4 --steps 2
 ```
 
-For a single-host test with text shards, run
-`python -m fedlora.demos.random_clients --count 3 --shards outputs/lan-shards`
-against a server using `--model tinystories`. Each worker reads only its
+For local GPT-Neo TinyStories with a mixed-rank method, run
+`PYTHONPATH=scripts python -m fedlora.demos.random_clients --count 3 --seed 17 --shards outputs/lan-shards`
+against the `--model tinystories` server. The launcher selects distinct shards
+from the directory. Each worker reads only its
 assigned training file. Socket messages carry LoRA matrices, device and job
 metadata, and progress. Checkpoints and validation metrics are written by the
 server.
@@ -390,16 +401,37 @@ files directly from the NumPy factors.
 ```sh
 python -m fedlora.demos.llama.export \
   --source path/to/hf --bundle path/to/bundle --llama-cpp path/to/llama.cpp
-
-python -m fedlora.distributed.server --model stories-llama --method fedit \
-  --validation-file shards/validation.jsonl --llama-source path/to/hf \
-  --llama-bundle path/to/bundle --llama-adapters outputs/llama-run
-
-PYTHONPATH=scripts python -m fedlora.distributed.client --id device-a \
-  --train-file shards/client-001.jsonl --llama-bundle path/to/bundle
 ```
 
-Start the second client using its own ID and shard. The server publishes
+##### Launch local TinyStories LLaMA clients
+
+Prepare a validation file and two client shards with the
+[Dolly shard exporter](#train-tinystories-with-separate-shards), using
+`--clients 2 --output shards` for this example. Substitute the paths to
+your pretrained source and matching bundle below. Use a new adapter
+directory for each run.
+
+```sh
+# Terminal 1
+PYTHONPATH=scripts python -m fedlora.distributed.server \
+  --model stories-llama --method fedit --port 5100 \
+  --min-clients 2 --max-clients 2 --ticks 1 --max-length 16 --eval-max-examples 1 \
+  --validation-file shards/validation.jsonl --llama-source path/to/hf \
+  --llama-bundle path/to/bundle --llama-adapters outputs/llama-run
+```
+
+```sh
+# Terminal 2
+for client in 001 002; do
+  PYTHONPATH=scripts python -m fedlora.distributed.client \
+    --host 127.0.0.1 --port 5100 --id "local-$client" --rank 8 --steps 1 \
+    --train-file "shards/client-$client.jsonl" --llama-bundle path/to/bundle &
+done
+wait
+```
+
+Each client has its own ID and shard and uses the same prepared bundle.
+FedIT uses rank 8. The server publishes
 `global_lora.npz` and `global_lora.gguf` in each committed version directory,
 then replaces `latest.json`. Clients continue to receive their training
 snapshot through the job transport. For inference on another device, copy the

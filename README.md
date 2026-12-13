@@ -30,8 +30,9 @@ python -m pip install -e ./scripts
 python -m fedlora.dashboard
 ```
 
-Open the [training console](http://127.0.0.1:8765) and choose **Fixture smoke
-test**. For a pinned Linux x86-64 environment, follow the
+Open the [training console](http://127.0.0.1:8765), select **Fixture smoke
+test** in **Run settings**, then click **Start run**. The dashboard starts
+its five local Flower clients. For a pinned Linux x86-64 environment, follow the
 [CPU setup guide](AGENTS.md#reproduce-the-cpu-demo-environment).
 
 Both the training overview and MASSIVE show validation by adapter version
@@ -39,9 +40,12 @@ and client steps, uploads, and upload volume over time. Use the chart
 selectors to choose a metric or inspect one device.
 
 Use **Next run** on the overview to select the model, aggregation method,
-and execution mode. **Auto** lets Flower choose from the roster and execution
-mode. Choose **TinyStories LLaMA · 15M** and use **Advanced settings** to check
-the pretrained source directory and exported bundle. [Flower CLI and routing rules](STATE.md#automatic-aggregation-in-flower)
+and execution mode. **Seeded trace** applies reproducible delays and dropped
+uploads to real client training. **Live arrivals** processes replies as they
+arrive, so faster clients can continue while slower clients train. **Auto**
+selects a method from the roster and execution mode. Choose **TinyStories
+LLaMA · 15M** and use **Advanced settings** to check the pretrained source
+directory and exported bundle. [Flower CLI and routing rules](STATE.md#automatic-aggregation-in-flower)
 
 ### Run MASSIVE intent classification
 
@@ -56,6 +60,20 @@ The first run downloads the model and English dataset. For the browser
 version, start the dashboard and open [MASSIVE intents](http://127.0.0.1:8765/#massive).
 See the [MASSIVE guide](STATE.md#massive-intent-classification-with-bert-tiny)
 for saved adapters, results, and offline runs.
+
+## Run local TCP clients
+
+With a fixture server already listening on port 5100, launch three clients
+from the repository root.
+
+```sh
+PYTHONPATH=scripts python -m fedlora.demos.random_clients --port 5100 --count 3 --seed 17
+```
+
+The seed makes the ranks, steps, and reply delays reproducible. See the
+[two-terminal fixture example](STATE.md#run-independent-clients-over-tcp)
+for the matching server command, or
+[launch specific LLaMA clients with separate shards](STATE.md#launch-local-tinystories-llama-clients).
 
 ## Connect a TCP client from another device
 
