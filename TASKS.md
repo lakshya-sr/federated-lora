@@ -5,8 +5,8 @@ Use these task IDs with the handoff in [STATE.md](STATE.md). Statuses reflect ve
 | ID | Task | Status |
 | --- | --- | --- |
 | `CLIENT-01` | Fine-tune pretrained TinyStories LLaMA on lightweight clients | TCP, Flower, and adapter reload verified locally. Footprint and larger-model scaling remain open |
-| `DEVICE-01` | Verify `stories-llama` on physical devices | Pending access to an ARM64 Android phone and a computer on the same LAN |
-| `RELEASE-01` | Package and smoke-test the optimized client | Linux ARM64 build with web controls verified under QEMU. Hosted release remains open |
+| `DEVICE-01` | Verify the native Termux client on ARM64 Android | Pending a native Tokenizers build and a physical phone on the server's LAN |
+| `RELEASE-01` | Verify release builds and evaluate an Android APK | Linux ARM64 smoke test recorded under QEMU. Native Termux is the prerequisite for the APK |
 | `PERF-01` | Profile startup, training, and adapter publication | GPT-Neo cold-start changes verified on TCP and Flower. LLaMA profiling and exporter changes verified on TCP loopback |
 | `FED-01` | Compare synchronous and buffered compact SVD under identical workloads | Ready |
 | `EVAL-01` | Extend the dropout sweep to complete holdouts | Ready after choosing a runtime budget |
@@ -17,15 +17,15 @@ The pretrained `stories-llama` profile uses frozen base weights, FP32 NumPy LoRA
 
 The direct GGUF writer produces compatible FP32 Q and V adapters from NumPy factors. Both trained adapter versions and grouped-query fixtures at ranks 2 and 8 matched the reference GGUF byte for byte. llama.cpp loaded both trained versions. [Direct exporter verification](outputs/application-profile/DIRECT_GGUF.md)
 
-## DEVICE-01 · Physical multi-device run
+## DEVICE-01 · Native Termux on ARM64
 
-Use the `RELEASE-01` archive on an ARM64 phone running Debian in Termux. With the training server on the same LAN, confirm the fixture handshake, then run `stories-llama` with a prepared model bundle and a local Dolly shard. Exercise Start, progress, upload acknowledgement, and Stop in the local UI. For a transient disconnect test, restore connectivity within the same client session and record duplicate suppression, accepted updates, and server commits. Record device model, peak RSS, launch-to-first-upload time, warm step times, and final adapter version. [Android guide](STATE.md#run-the-arm64-client-on-android-with-termux) · [Client UI instructions](STATE.md#control-a-client-in-the-browser)
+Confirm the Termux Python version and NumPy import on a physical ARM64 phone. Build or validate a Bionic-compatible Tokenizers extension for that Python and confirm that it loads the exported `tokenizer.json`. Keep the training server on a computer on the same LAN. Verify the fixture handshake, then use the browser UI to run a rank-8, context-16 `stories-llama` step from a local Dolly shard and model bundle. Check the upload acknowledgement and server publication of version 1 in NPZ and GGUF. Exercise Stop in a separate run and record the device model, Python and dependency versions, peak RSS, launch-to-first-upload time, and warm step times. For a transient disconnect test, restore connectivity within the same session and record duplicate suppression and accepted updates. [Native Termux instructions](STATE.md#run-the-arm64-client-on-android-with-termux)
 
-## RELEASE-01 · Optimized standalone client
+## RELEASE-01 · Standalone clients
 
-The latest Linux ARM64 archive is 56.10 MiB and includes the client web UI from revision `6c7d9fe`. The extracted executable completed a rank-8 FP32 LLaMA step at context 16 through the UI API under Debian 13 and QEMU. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. The earlier CLI-only archive remains available, and its context-32 TCP trial exceeded the QEMU smoke timeout. [Build and smoke commands](STATE.md#build-the-lightweight-llama-client) · [Latest archive and checksum](outputs/client-arm64/stories-llama-web/README.md) · [Earlier CLI-only archive](outputs/client-arm64/stories-llama/README.md)
+The previous Linux ARM64 build bundled web controls from revision `6c7d9fe` in a 56.10 MiB archive. Under Debian 13 and QEMU, the extracted executable completed a rank-8 FP32 LLaMA step at context 16 through the UI API. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. The earlier CLI-only build exceeded its context-32 QEMU smoke timeout. Local binaries and archives have been removed. [Linux build recipe](STATE.md#build-the-lightweight-llama-client) · [QEMU verification](outputs/client-web-verification/arm-verified/client-status.json)
 
-Hosted release verification needs a configured Git remote and a workflow run. Physical-device verification is tracked under `DEVICE-01`.
+A hosted desktop release requires a configured Git remote and a workflow run. Evaluate an ARM64 APK once `DEVICE-01` establishes that native Python, NumPy, and Tokenizers can complete a real phone upload.
 
 ## PERF-01 · Startup and training performance
 

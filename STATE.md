@@ -1,6 +1,6 @@
 # Federated LoRA state and reference
 
-Updated on 13 December 2026 through implementation revision `6c7d9fe`. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
+Updated on 13 December 2026 with the native Termux deployment plan. The latest client implementation verified here is revision `6c7d9fe`. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
 
 - [System map](#system-map) and [verified state](#verified-state)
 - [Setup and operation](#setup-and-operation) and [local demos](#run-a-demo)
@@ -16,7 +16,7 @@ Updated on 13 December 2026 through implementation revision `6c7d9fe`. See [AGEN
 | Aggregation | [`aggregation/`](scripts/fedlora/aggregation) contains the registry and per-method implementations. The buffered server supports clipping, example caps, staleness discounts, and exact client influence diagnostics. |
 | Demos | [`demos/`](scripts/fedlora/demos) contains full TinyStories, MASSIVE intent classification, the synthetic incident classifier, and launchers. The NumPy fixture and synthetic GPT-Neo support fast local checks. |
 | Browser and inference | [`dashboard.py`](scripts/fedlora/dashboard.py) controls the server. [`client_web.py`](scripts/fedlora/distributed/client_web.py) controls a TCP client from a local browser. [`inference/`](scripts/fedlora/inference) contains checkpoint loading, inference, and Chat tools. |
-| Release | [`scripts/client_binary/`](scripts/client_binary) contains native CPU packaging, ARM64 cross-build, and [Android setup](#run-the-arm64-client-on-android-with-termux). [GitHub Actions workflows](.github/workflows) configure the regression and binary jobs. |
+| Release | [`scripts/client_binary/`](scripts/client_binary) contains desktop CPU packaging and Linux ARM64 cross-builds. See [Android setup](#run-the-arm64-client-on-android-with-termux) for the source client. [GitHub Actions workflows](.github/workflows) configure the regression and binary jobs. |
 
 The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The entry points, installation instructions, and historical benchmark results are documented here.
 
@@ -28,8 +28,9 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 - **TinyStories GPT-Neo demo performance.** The demo uses supervised-token vocabulary projection, bounded length-aware evaluation batches, and client model reuse with a fresh optimizer per job. Optional diagnostics run off the publish path, and compact aggregation uses dense SVD when the reduced core reaches the layer size. On the measured x86-64 CPU, rank-2 warm job median fell from 1.02 s to 0.46 s, full holdout evaluation from 359 s to 207 s, and the two-client TCP run from 55.5 s to 37.8 s. Both TCP runs accepted all six updates. [Baseline](outputs/performance-profile/PERFORMANCE_PLAN.md) · [Stage comparison](outputs/tinystories-performance/stage-comparison.json) · [Optimized TCP trace](outputs/tinystories-performance/tcp-timeline.json)
 - **TinyStories GPT-Neo cold start.** TCP and Flower dispatch version 0 as soon as its adapter is ready and evaluate it during finalization. On the x86-64 CPU, median time to first commit fell from 24.2 s to 23.1 s on TCP and from 61.8 s to 51.1 s in Flower trace. Server peak RSS rose from 557 to 558 MiB and 798 to 806 MiB, respectively. The paired runs had identical sampled validation metrics, accepted updates, and checkpoint arrays. Warm latency and time to final validation increased. A separate Flower live run committed all 15 replies and saved version 5. [Cold-start benchmark](outputs/cold-start/README.md)
 - **Research results.** In the matched FP32 Dolly study, fixed-rank FedIT had the lowest final perplexity among federated methods. Under wide ranks, compact SVD's global perplexity rose 2.7% against its flat-rank run, compared with 53.9% for padded factor averaging. In the three-seed MASSIVE comparison, accuracy rose from 64.35% to 68.24% and the shared adapter beat local-only models on unseen intents in all nine device–seed comparisons. [Dolly results](outputs/matched-fp32/results.md), [MASSIVE results](#bert-tiny-on-amazon-massive)
-- **Device deployment and client web UI.** The latest standalone Linux ARM64 `stories-llama` archive is 56.10 MiB. Run `fedlora-client --web-ui` for a loopback panel with connection settings, local training paths, Start and Stop, optimizer steps, and upload acknowledgements. Desktop and mobile-size Chromium checks covered a real LLaMA upload and stopping a reconnect attempt. The extracted ARM64 executable completed a rank-8 FP32 step at context 16 in emulated Debian 13. The server accepted its 216 KiB upload and published version 1 in NPZ and GGUF. Physical phone testing is pending. [Packaging guide](#standalone-tcp-client) · [Latest ARM64 release and checksum](outputs/client-arm64/stories-llama-web/README.md) · [Packaged client status](outputs/client-web-verification/arm-verified/client-status.json)
-- **Generated evidence.** `outputs/` holds local caches, benchmark traces, checkpoints, and release archives. Git ignores this directory. Use the repository build and run instructions to regenerate artifacts in a fresh checkout.
+- **Client web UI.** The local browser panel configures, starts, and stops the TCP client and shows optimizer progress and acknowledged uploads. Desktop and mobile-size Chromium checks covered a real LLaMA upload and stopping a reconnect attempt. The previous 56.10 MiB Linux ARM64 build completed a rank-8 FP32 step at context 16 in emulated Debian 13. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. [Client controls](#control-a-client-in-the-browser) · [ARM64 verification](outputs/client-web-verification/arm-verified/client-status.json)
+- **Android deployment.** The project targets the `stories-llama` TCP client from source in native Termux. The remaining dependencies to verify are the Termux Python version and a Bionic-compatible Tokenizers build. A physical-phone upload is pending. An x86-64 Linux source run verified the NumPy fixture and a real rank-8, context-16 LLaMA upload through the web UI. The server published version 1 in NPZ and GGUF. [Native Termux setup](#run-the-arm64-client-on-android-with-termux) · [Source run](outputs/client-web-verification/native-source-check/llama-client-status.json)
+- **Generated evidence.** `outputs/` holds local caches, benchmark traces, checkpoints, and verification records. Git ignores this directory. Local standalone client binaries, archives, and their sidecar checksums were removed. Desktop and Linux packaging recipes can regenerate builds.
 
 ## Setup and operation
 
@@ -490,10 +491,11 @@ and adapter load independently of the training server.
 
 ### Run a packaged client
 
-Use the [Linux ARM64 LLaMA release](outputs/client-arm64/stories-llama-web/README.md)
-for the packaged NumPy training client. For the full CPU client, use the
-**Package TCP client** workflow or the [local build instructions](#standalone-tcp-client).
-Extract the archive for your device. The executable includes its Python runtime.
+For desktop platforms and glibc Linux, build an archive using the
+[lightweight Linux ARM64 recipe](#build-the-lightweight-llama-client) or the
+[full CPU packaging workflow](#standalone-tcp-client). Extract the build for
+your platform. The executable includes its Python runtime. For Android, use
+the [native Termux source client](#run-the-arm64-client-on-android-with-termux).
 
 ```sh
 ./fedlora-client --host 192.168.1.20 --port 5100 --id laptop-a --rank 4 --steps 2
@@ -534,9 +536,6 @@ GPT-Neo, and TinyStories CPU backends. Use a unique `--id` per device and pass
 Hugging Face cache or downloads it on first use. To work offline, copy the cache
 onto the device and set `HF_HOME` and `HF_HUB_OFFLINE=1`. The NF4 extra and the
 demo-specific classification launchers use the Python installation path.
-
-See the [Android setup guide](#run-the-arm64-client-on-android-with-termux) for using the Linux ARM64 executable
-inside Debian in Termux.
 
 #### Build and test locally
 
@@ -594,7 +593,7 @@ after the current optimizer step. Use `--ui-port` to change the local port.
 The usual client flags prefill the form, so you can set `--host`,
 `--train-file`, and `--llama-bundle` on the command line.
 
-From source, start the same UI with `python -m fedlora.distributed.client --web-ui`.
+From a source checkout, run `PYTHONPATH=scripts python -m fedlora.distributed.client --web-ui` from the repository root.
 
 ##### Build the lightweight LLaMA client
 
@@ -619,8 +618,6 @@ tar -xf fedlora-stories-llama-client-linux-arm64.tar
 ```
 
 The server must run the [pretrained LLaMA profile](#pretrained-tinystories-llama-on-lightweight-clients).
-On an ARM64 Android phone, run the Linux binary inside Debian as described
-in the [Termux guide](#run-the-arm64-client-on-android-with-termux).
 
 To smoke-test the archive on ARM64, run from the repository root. Pass
 `--runner` with the path to an emulator launcher when testing on x86-64.
@@ -632,58 +629,37 @@ python scripts/client_binary/smoke.py outputs/client-arm64/stories-llama/fedlora
 
 ### Run the ARM64 client on Android with Termux
 
-Keep the training server on your computer. The phone runs one CPU client
-and connects to the server over your local network.
+The Android target runs the NumPy `stories-llama` TCP client from source in
+Termux with Android's Bionic runtime. The phone uses native Python, NumPy,
+and Tokenizers for local training. This path drops Debian, PRoot, glibc, and
+PyTorch from the phone setup. The training server stays on your computer.
+The fixture and source commands below are ready for a device test. Completing
+the LLaMA run requires a working native Tokenizers build.
 
-#### 1. Install Termux and Debian
+#### 1. Prepare native Termux and the source checkout
 
-Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or
-the [official Termux releases](https://github.com/termux/termux-app/releases).
-Open Termux and run:
+Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or the
+[official Termux releases](https://github.com/termux/termux-app/releases).
+Install Python and [Termux's NumPy package](https://github.com/termux/termux-packages/blob/master/packages/python-numpy/build.sh).
 
 ```sh
 pkg update
-pkg install proot-distro
+pkg install python python-numpy
 dpkg --print-architecture
-proot-distro install debian:trixie-slim --name debian
+python --version
+python -c 'import numpy; print(numpy.__version__)'
 ```
 
-The architecture command should print `aarch64`. Debian runs in Termux using
-[PRoot-Distro](https://github.com/termux/proot-distro#quick-start).
+On ARM64 the architecture should be `aarch64`. The project's declared Python
+range is 3.11–3.13. Record the installed version. If Termux supplies a newer
+version, verify the client explicitly on that version before marking it
+supported. Copy the checkout's `scripts/` directory into `$HOME/federated-lora/`
+in Termux private storage. The source commands below run from that directory.
 
-#### 2. Copy and unpack the client
+#### 2. Check the connection with the NumPy fixture
 
-For the lightweight `stories-llama` client, use
-`fedlora-stories-llama-client-linux-arm64.tar` in the commands below. After
-the fixture check, follow the [LLaMA launch instructions](#build-the-lightweight-llama-client)
-with a local model bundle and JSONL shard.
-
-Download `fedlora-client-linux-arm64.tar` to the phone's **Downloads** folder.
-Allow about 2 GiB of free storage for Debian, the archive copies, and the
-runtime cache created by the first launch.
-In Termux, run the following and allow storage access when prompted:
-
-```sh
-termux-setup-storage
-mkdir -p "$HOME/fedlora-transfer"
-cp "$HOME/storage/downloads/fedlora-client-linux-arm64.tar" "$HOME/fedlora-transfer/"
-proot-distro login debian --bind "$HOME/fedlora-transfer:/mnt/fedlora"
-```
-
-Run these commands **inside Debian**. Keep the executable in Debian's home
-directory so it can run from private storage.
-
-```sh
-mkdir -p "$HOME/fedlora"
-cd "$HOME/fedlora"
-tar -xf /mnt/fedlora/fedlora-client-linux-arm64.tar
-./fedlora-client --help
-```
-
-#### 3. Start a one-client test on the computer
-
-Connect the computer and phone to the same Wi-Fi. From the repository root
-on the computer, with the project Python environment active, run:
+Connect both devices to the same Wi-Fi. On the computer, activate the project
+Python environment and run from the repository root.
 
 ```sh
 mkdir -p outputs
@@ -692,29 +668,59 @@ python -m fedlora.distributed.server --listen 0.0.0.0 --port 5100 \
   --join-timeout 180 --reply-timeout 180 --events outputs/android-fixture.jsonl
 ```
 
-The server waits for a client. On the phone in Debian, replace
-`192.168.1.20` with the **computer's Wi-Fi IP**:
+In Termux, substitute the computer's Wi-Fi IP for `192.168.1.20`.
 
 ```sh
-cd "$HOME/fedlora"
-./fedlora-client --host 192.168.1.20 --port 5100 \
-  --id android-01 --rank 2 --steps 1 --reconnect-timeout 60
+cd "$HOME/federated-lora"
+PYTHONPATH=scripts python -m fedlora.distributed.client \
+  --host 192.168.1.20 --port 5100 --id android-01 --rank 2 --steps 1
 ```
 
-The phone prints an `upload` event and the server should finish at adapter
-version 1. If the connection times out, verify the address and that the
-computer's firewall allows TCP port 5100 from your local network. Some guest
-Wi-Fi networks block communication between devices.
+Check for an acknowledged upload on the phone and a version-1 commit on the
+server. For a timeout, check whether the computer's firewall allows TCP port
+5100 on your local network and whether the Wi-Fi allows device-to-device traffic.
 
-#### 4. Run TinyStories
+#### 3. Verify Tokenizers and run one LLaMA training step
 
-On the computer, start a [TinyStories server](#train-tinystories-with-separate-shards)
-with its own validation file. Copy a Dolly JSONL training shard to the
-phone's Debian home directory. You can move the shard through the same
-`/mnt/fedlora` binding used for the client archive. From `$HOME/fedlora`,
-use the same client command and add `--train-file client-001.jsonl` with the
-shard in that directory. TinyStories uses the pinned model from the
-Hugging Face cache or downloads it on first use.
+Copy a local Dolly JSONL shard to `client-001.jsonl` and the matching
+[exported model bundle](#pretrained-tinystories-llama-on-lightweight-clients)
+to `bundle/` in the phone's source directory. The client reads `base.json`,
+`base_weights.npz`, `config.json`, and `tokenizer.json`.
+
+[Tokenizers 0.22.2](https://pypi.org/project/tokenizers/0.22.2/#files) has no
+Android wheel on PyPI. Obtain or build the Rust extension for
+AArch64 Android/Bionic and the phone's CPython. Record its provenance and run
+this check before attempting training.
+
+```sh
+python -c 'from tokenizers import Tokenizer; print(Tokenizer.from_file("bundle/tokenizer.json").encode("Once upon a time", add_special_tokens=False).ids)'
+```
+
+On the computer, start the preconfigured LLaMA training server with the same
+model and a separate Dolly validation shard. For the first test, use one
+client, one round, and context length 16.
+
+```sh
+python -m fedlora.distributed.server --listen 0.0.0.0 --port 5100 \
+  --model stories-llama --method fedit --min-clients 1 --max-clients 1 \
+  --ticks 1 --max-length 16 --eval-max-examples 1 \
+  --join-timeout 180 --reply-timeout 180 --validation-file shards/validation.jsonl \
+  --llama-source path/to/hf --llama-bundle path/to/bundle \
+  --llama-adapters outputs/android-llama --events outputs/android-llama.jsonl
+```
+
+In Termux, start the client web UI with the server address and local paths.
+
+```sh
+PYTHONPATH=scripts python -m fedlora.distributed.client --web-ui \
+  --host 192.168.1.20 --port 5100 --id android-01 --rank 8 --steps 1 \
+  --train-file client-001.jsonl --llama-bundle bundle
+```
+
+Open [the client UI](http://127.0.0.1:8766) on the phone and select **Start
+client**. The smoke test passes when the UI shows an acknowledged upload and
+the server publishes version 1 in both NPZ and GGUF. Omit `--web-ui` to run
+the same job directly in Termux. Record results under [DEVICE-01](TASKS.md#device-01--native-termux-on-arm64).
 
 ## Reproduce the experiments
 
@@ -1227,10 +1233,10 @@ Each of these compact-SVD runs used three devices, six device-job rounds, zero s
 - Added checksummed data splits and pinned model revisions. Study runners validate matching settings, split hashes, upload schedules, optimizer/token budgets, and evaluation counts. Reports use saved run records. Completed runs are written atomically and can be reused. Interrupted jobs can reuse cached training batches when the adapter, data, settings, trainer code, and package versions match.
 - Rehearsed the pinned CPU environment, ran the three-seed MASSIVE benchmark from cached assets, exercised offline dashboard starts and stops, and verified saved predictions from a fresh process. The stability result for seed 17 came from the offline dashboard run.
 - Built a PyInstaller GitHub Actions matrix for Linux x86-64, Linux ARM64, Windows x86-64, and macOS ARM64. The workflow runs on demand or on version tags and packages a binary only after it finishes a TinyStories training job. A local Linux x86-64 build and smoke test were completed. The matrix describes the configured hosted build targets.
-- Built and checked the standalone Linux ARM64 executable locally with **PEX 2.106.0**, **Science 0.21.0**, a bundled **CPython 3.13.18** runtime, and the checksum-pinned ARM64 PyTorch CPU wheel. The archive is about 245 MiB. First launch populates a user runtime cache. ARM64 emulation using Debian 13 confirmed both the fixture update and a real TinyStories LoRA step over TCP, with the server committing each update. The TinyStories job uploaded 16 KiB of adapter tensors in the test.
-- Documented installing Debian under Termux using PRoot-Distro, transferring and unpacking the binary in private storage, and connecting to the server over local Wi-Fi. Physical Android testing is pending. The bundled client supports the fixture, GPT-Neo, and TinyStories CPU workloads. NF4 and the task-specific classification launchers use the Python installation path.
+- Built and checked the standalone Linux ARM64 executable locally with **PEX 2.106.0**, **Science 0.21.0**, a bundled **CPython 3.13.18** runtime, and the checksum-pinned ARM64 PyTorch CPU wheel. The archive was about 245 MiB. First launch populates a user runtime cache. ARM64 emulation using Debian 13 confirmed both the fixture update and a real TinyStories LoRA step over TCP, with the server committing each update. The TinyStories job uploaded 16 KiB of adapter tensors in the test.
+- The Debian ARM64 runs established a Linux emulation baseline. Android deployment now uses the `stories-llama` source client in native Termux, with physical verification tracked in `DEVICE-01`.
 
-[CPU stability workflow](.github/workflows/stability.yml), [Binary workflow](.github/workflows/client-binary.yml), [Packaging guide](#standalone-tcp-client), [Android guide](#run-the-arm64-client-on-android-with-termux), [ARM64 archive](outputs/client-arm64/fedlora-client-linux-arm64.tar)
+[CPU stability workflow](.github/workflows/stability.yml), [Binary workflow](.github/workflows/client-binary.yml), [Packaging guide](#standalone-tcp-client), [Android guide](#run-the-arm64-client-on-android-with-termux)
 
 ### Commands and evidence for report writing
 
