@@ -535,7 +535,8 @@ function renderControls() {
 function route() {
   const [view, section] = location.hash.slice(1).split("/");
   const links = [...document.querySelectorAll("nav [data-view]")];
-  const current = links.find((link) => link.dataset.view === view) || links[0];
+  const target = view === "classification" && section === "massive" ? "massive" : view;
+  const current = links.find((link) => link.dataset.view === target) || links[0];
   const page = current.dataset.view;
   for (const el of document.querySelectorAll(".view")) el.hidden = el.id !== page;
   for (const link of links) {

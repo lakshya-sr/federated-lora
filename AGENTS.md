@@ -41,7 +41,7 @@ python -m unittest discover -s tests -v
 python -m fedlora.demos --clients 3 --ticks 2 --dropout-rate 0
 ```
 
-The pinned CPU environment covers both classification demos and the Flower
+The pinned CPU environment covers the MASSIVE intent demo and the Flower
 and TCP runners. The low-precision and report extras have separate dependencies.
 The GitHub Actions workflow runs the regression suite and the TCP fixture
 without downloading model weights or datasets.

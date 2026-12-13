@@ -1,6 +1,6 @@
 # Federated LoRA state and reference
 
-Updated on 13 December 2026 with the native Termux deployment plan. The latest client implementation verified here is revision `6c7d9fe`. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
+Updated on 13 December 2026. The latest standalone client implementation verified here is revision `6c7d9fe`. See [AGENTS.md](AGENTS.md) for contributor guidance and [TASKS.md](TASKS.md) for follow-up work.
 
 - [System map](#system-map) and [verified state](#verified-state)
 - [Setup and operation](#setup-and-operation) and [local demos](#run-a-demo)
@@ -14,7 +14,7 @@ Updated on 13 December 2026 with the native Termux deployment plan. The latest c
 | --- | --- |
 | Distributed training | [`distributed/`](scripts/fedlora/distributed) contains independent TCP server and client commands, the Flower apps, and local job preparation. [`live.py`](scripts/fedlora/live.py) schedules buffered live updates and [`simulation.py`](scripts/fedlora/simulation.py) handles seeded traces and versioned commits. |
 | Aggregation | [`aggregation/`](scripts/fedlora/aggregation) contains the registry and per-method implementations. The buffered server supports clipping, example caps, staleness discounts, and exact client influence diagnostics. |
-| Demos | [`demos/`](scripts/fedlora/demos) contains full TinyStories, MASSIVE intent classification, the synthetic incident classifier, and launchers. The NumPy fixture and synthetic GPT-Neo support fast local checks. |
+| Demos | [`demos/`](scripts/fedlora/demos) contains TinyStories and MASSIVE intent classification workflows and their launchers. The NumPy fixture and synthetic GPT-Neo support fast local checks. |
 | Browser and inference | [`dashboard.py`](scripts/fedlora/dashboard.py) controls the server. [`client_web.py`](scripts/fedlora/distributed/client_web.py) controls a TCP client from a local browser. [`inference/`](scripts/fedlora/inference) contains checkpoint loading, inference, and Chat tools. |
 | Release | [`scripts/client_binary/`](scripts/client_binary) contains desktop CPU packaging and Linux ARM64 cross-builds. See [Android setup](#run-the-arm64-client-on-android-with-termux) for the source client. [GitHub Actions workflows](.github/workflows) configure the regression and binary jobs. |
 
@@ -22,7 +22,8 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 
 ## Verified state
 
-- **Regression suite.** All 56 remaining tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle after five tests specific to retired study tools were removed. The suite covers TCP uploads through the client UI, duplicate and cross-origin Start requests, and stopping a worker before it uploads. [Regression log](outputs/stability/experiment-cleanup-tests.log)
+- **Regression suite.** All 52 tests passed locally with optional NF4 dependencies and the exported pretrained LLaMA bundle. Coverage includes TCP uploads through the client UI and the dedicated MASSIVE dashboard routes and assets. [Regression log](outputs/stability/massive-dashboard-update/tests.log)
+- **MASSIVE dashboard.** Headless Chrome stopped an active run, then completed a three-client, one-round run from cached assets. The server saved adapter version 1, the exported results covered all 2,974 official test examples and three local-only controls, and the browser displayed baseline and shared-adapter predictions. The built Python wheel includes the dedicated dashboard assets. [Results](outputs/stability/massive-dashboard-update/results.json) · [Events](outputs/stability/massive-dashboard-update/events.jsonl)
 - **Pretrained LLaMA clients.** The FP32 `stories-llama` profile trains Q and V LoRA factors on a frozen pretrained TinyStories LLaMA 15M. TCP and Flower publish NPZ and GGUF adapters directly from NumPy. The two-client TCP benchmark on an Intel Core i3-3217U used a prepared base bundle, two rank-8 clients, two local steps, and two FedIT rounds. Median time to the final adapter fell from 20.41 s with a converter subprocess per version to 9.97 s with a shared process and 4.95 s with the direct writer. The final GGUF write took 17 ms from aggregation start. Both adapter versions matched the reference byte for byte and loaded in llama.cpp. [Direct exporter benchmark](outputs/application-profile/DIRECT_GGUF.md)
 - **LLaMA TCP client profile.** In three loopback runs with the same rank-8, two-step workload, median launch to first acknowledged upload was 2.46 s across six client processes. CLI imports and Dolly shard parsing took about 1.00 s combined. The isolated two-step job took 0.514 s, with about 56% in the transformer and 41% in vocabulary projection, softmax, and loss. Loopback upload RPCs took 2–3 ms. Median client peak RSS was 155 MiB. [Client profile and samples](outputs/client-profile/README.md)
 - **TinyStories GPT-Neo demo performance.** The demo uses supervised-token vocabulary projection, bounded length-aware evaluation batches, and client model reuse with a fresh optimizer per job. Optional diagnostics run off the publish path, and compact aggregation uses dense SVD when the reduced core reaches the layer size. On the measured x86-64 CPU, rank-2 warm job median fell from 1.02 s to 0.46 s, full holdout evaluation from 359 s to 207 s, and the two-client TCP run from 55.5 s to 37.8 s. Both TCP runs accepted all six updates. [Baseline](outputs/performance-profile/PERFORMANCE_PLAN.md) · [Stage comparison](outputs/tinystories-performance/stage-comparison.json) · [Optimized TCP trace](outputs/tinystories-performance/tcp-timeline.json)
@@ -375,46 +376,6 @@ bundle needs to be exported. Use an absolute
 bundle path visible to each worker and five nodes for the standard Dolly split.
 Use a new adapter output directory for each federation run.
 
-#### Incident classification and knowledge transfer
-
-Run these commands from the repository root with the project installed.
-
-```sh
-python -m fedlora.dashboard --port 8771
-python -m fedlora.demos.classification --rounds 4 --method compact
-```
-
-Open [Classification demo](http://127.0.0.1:8771/#classification) and select
-**Run demo** to follow the experiment in one browser view. The CLI command runs
-the same experiment headlessly. Compact SVD, dense SVD, and FedIT are available.
-Configure rounds, seed, and the probability of skipping an upload.
-
-The demo fits a 32,932-parameter NumPy classifier on generic synthetic incident
-reports and freezes the base weights. Three separate CPU processes fine-tune LoRA
-adapters via the shared TCP server. The model and dataset are generated locally
-and require no model or dataset downloads.
-
-| Desk | Labels in its training shard | Reports | LoRA rank | Steps per job |
-| --- | --- | ---: | ---: | ---: |
-| Market Data Desk | Market data, exchange connectivity | 192 | 8 | 12 |
-| Trading Gateway | Exchange connectivity, order handling | 128 | 4 | 9 |
-| Post-Trade Ops | Order handling, reconciliation | 64 | 2 | 6 |
-
-FedIT sets every rank to 8. The server evaluates the pretrained classifier
-before dispatching work, the shared classifier after aggregation, and the
-finished adapter against the same holdouts. Each device also fits an isolated
-adapter using the same local budget and reports its scores. The **Knowledge
-transfer** table defaults to categories absent from each desk's training shard
-and can also show observed categories or all four labels. The synthetic holdouts
-use distinct wording and templates. **Classify an incident** runs the pretrained
-and shared models side by side.
-
-The console streams each device's steps and upload status, server commits,
-and accuracy and cross-entropy by adapter version. The CLI writes `results.json`,
-`events.jsonl`, and the saved classifier weights under
-`outputs/classification/<run-id>/`. Browser runs save the same records under
-`outputs/dashboard/classification/<run-id>/`.
-
 #### MASSIVE intent classification with BERT-Tiny
 
 Run these commands from the repository root with the project installed.
@@ -425,10 +386,11 @@ python -m fedlora.demos.massive --clients 3 --rounds 6 --method compact
 ```
 
 For the dashboard, run `python -m fedlora.dashboard --port 8771`, then open
-`http://127.0.0.1:8771/#classification/massive`. Choose 3–5 devices, the
+[MASSIVE intents](http://127.0.0.1:8771/#massive). Choose 3–5 devices, the
 number of training jobs per device, an aggregation method, and optional upload
 dropout. The dashboard shows each device's domains and local steps, aggregation,
-evaluation by adapter version, and side-by-side intent predictions.
+evaluation by adapter version, and side-by-side intent predictions. MASSIVE
+launches local TCP workers and uses PyTorch and PEFT for BERT-Tiny training.
 
 The demo downloads the official [Amazon MASSIVE 1.1](https://github.com/alexa/massive)
 archive once, caches US English JSONL and the pinned
@@ -965,7 +927,7 @@ The project meets the core demonstration requirements through five heterogeneous
 | [`scripts/fedlora/distributed/`](scripts/fedlora/distributed) | Reusable TCP server and client, wire protocol, Flower ServerApp and ClientApp, shared job setup, and local shard export and loading. |
 | [`scripts/fedlora/aggregation/`](scripts/fedlora/aggregation) | One implementation file per method, common request types, a method registry, and shared buffered delta weighting. |
 | [`scripts/fedlora/`](scripts/fedlora) | Device profiles, simulation and live scheduler, Dolly preprocessing, PEFT training, adapter operations, checkpoints, telemetry, profilers, study runners, and report generation. |
-| [`scripts/fedlora/demos/`](scripts/fedlora/demos) | Seeded launchers and task-specific models, datasets, evaluation, and UI. The classification demos call the reusable TCP server and client. |
+| [`scripts/fedlora/demos/`](scripts/fedlora/demos) | Seeded launchers and task-specific models, datasets, evaluation, and UI. MASSIVE uses the shared TCP server and client. |
 | [`dashboard.py`](scripts/fedlora/dashboard.py), [`dashboard_ui/`](scripts/fedlora/dashboard_ui), [`inference/`](scripts/fedlora/inference) | Browser training console and reusable model inference interface. Inference also runs independently as a separate process. |
 | [`tests/`](tests), [`.github/workflows/`](.github/workflows), [`scripts/client_binary/`](scripts/client_binary) | Regression and integration tests, CI definitions, standalone executable builds, packaging smoke tests, and Android setup. |
 
@@ -1048,7 +1010,6 @@ See the [package configuration](scripts/pyproject.toml), [CPU dependency pins](s
 | `google/bert_uncased_L-2_H-128_A-2` | BERT-Tiny, about 4.38M parameters including the fitted intent head. LoRA targets attention query and value projections. | Amazon MASSIVE 1.1 US English, 60 intents and 18 domains, using official train, validation, and test partitions. |
 | Local GPT-Neo configuration | About 125K parameters, initialized locally. A fast PEFT training and Flower integration check. | Seeded synthetic token sequences. |
 | Linear NumPy LoRA fixture | Small download-free numerical task for simulation, transport, and packaging checks. | Purpose-built synthetic samples. |
-| NumPy incident classifier | 32,932 parameters. Supplemental task illustrating specialization and sharing across three operational desks. | Locally generated reports in four categories with distinct train and holdout templates. |
 
 Dolly preparation deduplicates instruction/context pairs, holds out global validation examples by category, and assigns the rest with Dirichlet preferences and 50/25/15/7/3% quantity targets. The language-model trainer masks prompts and padding when computing response-token loss and uses AdamW on PEFT adapter parameters, with LoRA scaling of 1 on the query and value projections. Seeds 17, 23, and 41 are used for the main study. Each split has 1,483 global holdout examples. For seed 17, the five training shards contain 6,002, 3,001, 1,801, 841, and 360 examples, with client holdouts of 667, 333, 200, 93, and 40. The dataset revision, input hash, and split manifest are recorded. [Dolly preparation](scripts/fedlora/dolly.py), [Model trainer](scripts/fedlora/language_model.py), [MASSIVE documentation](#massive-intent-classification-with-bert-tiny)
 
@@ -1137,13 +1098,12 @@ Each of these compact-SVD runs used three devices, six device-job rounds, zero s
 
 #### Supplemental demonstrations
 
-- The incident classifier divides market data, exchange connectivity, order handling, and reconciliation examples across three synthetic desks. The three local shards are 192, 128, and 64 examples with rank 8, 4, and 2, respectively. A stability run at seed 17 on 432 synthetic holdout reports raised accuracy from 72.45% to 75.46% and lowered loss from 0.8355 to 0.6527. The console includes side-by-side prediction and seen/unseen comparisons. [Incident demo](#incident-classification-and-knowledge-transfer), [Stability result](outputs/stability/incident-seed17/results.json)
 - The tiny GPT-Neo and NumPy fixture workflows exercise transport, model setup, LoRA math, and failure handling quickly. The full TinyStories story generator provides a qualitative pre/post comparison. The matched Dolly benchmark and the public MASSIVE test are the primary evaluation material. [Local demo commands](#run-a-demo)
 
 ### Stability, reproducibility and deployment
 
 - Pinned CPU dependencies and added a GitHub Actions stability workflow. The workflow checks the install, runs the offline regression suite, and asserts that all three TCP fixture clients upload and that the server commits an update.
-- Added tests for factor math and rank handling, checkpoint loading, PEFT training and Flower integration, seeded partition and replay, influence calculations, networking and transport validation, timeout and dropout handling, mixed-precision paths, dashboard cancellation, and the classification demos. On 7 December 2026, the full offline run with bitsandbytes passed all 51 tests, including NF4 client training and upload. The pinned base CPU environment passed the 50 tests applicable to its installed dependencies.
+- Added tests for factor math and rank handling, checkpoint loading, PEFT training and Flower integration, seeded partition and replay, influence calculations, networking and transport validation, timeout and dropout handling, mixed-precision paths, dashboard cancellation, and the MASSIVE demo. On 7 December 2026, the full offline run with bitsandbytes passed all 51 tests, including NF4 client training and upload. The pinned base CPU environment passed the 50 tests applicable to its installed dependencies.
 - Added checksummed data splits and pinned model revisions. Study runners validate matching settings, split hashes, upload schedules, optimizer/token budgets, and evaluation counts. Reports use saved run records. Completed runs are written atomically and can be reused. The archived precision and clipping studies also cached individual training batches.
 - Rehearsed the pinned CPU environment, ran the three-seed MASSIVE benchmark from cached assets, exercised offline dashboard starts and stops, and verified saved predictions from a fresh process. The stability result for seed 17 came from the offline dashboard run.
 - Built a PyInstaller GitHub Actions matrix for Linux x86-64, Linux ARM64, Windows x86-64, and macOS ARM64. The workflow runs on demand or on version tags and packages a binary only after it finishes a TinyStories training job. A local Linux x86-64 build and smoke test were completed. The matrix describes the configured hosted build targets.

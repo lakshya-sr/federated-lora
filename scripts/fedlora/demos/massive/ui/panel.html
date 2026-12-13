@@ -1,20 +1,19 @@
-<section id="classification" class="view" aria-labelledby="class-title" data-runtime="TCP runtime" data-mode="Local processes" data-footer="Local TCP clients" hidden>
+<section id="massive" class="view" aria-labelledby="class-title" data-runtime="TCP runtime" data-mode="Local processes" data-footer="Local TCP clients" hidden>
   <div class="class-hero">
     <div>
-      <h1 id="class-title">Incident routing across desks</h1>
-      <p id="class-description"></p>
+      <h1 id="class-title">MASSIVE intent classification</h1>
+      <p>Devices fine-tune BERT-Tiny on different English MASSIVE domains using a shared frozen intent head.</p>
     </div>
     <div class="class-model"><strong id="class-parameters">—</strong><small>Classifier parameters</small><span>TCP clients · LoRA on CPU</span></div>
   </div>
 
   <div class="notice" id="class-error" role="alert" hidden></div>
   <form class="card class-controls" id="class-config">
-    <label>Demo<select id="class-demo"><option value="classification">Incident routing</option><option value="massive">MASSIVE intents</option></select></label>
     <fieldset>
       <label>Rounds<input name="rounds" type="number" min="1" max="20" required></label>
-      <label id="class-client-control" hidden>Devices<input name="clients" type="number" min="3" max="5" value="3" required></label>
+      <label>Devices<input name="clients" type="number" min="3" max="5" value="3" required></label>
       <label>Aggregation<select name="method"><option value="compact">Compact SVD</option><option value="dense">Dense SVD</option><option value="fedit">FedIT</option></select></label>
-      <label>Dropout (%)<input name="dropout" type="number" min="0" max="100" required></label>
+      <label>Dropout (%)<input name="dropout" type="number" min="0" max="100" step="any" required></label>
       <label>Seed<input name="seed" type="number" min="0" max="4294967295" required></label>
     </fieldset>
     <div class="actions">
@@ -65,7 +64,7 @@
   <article class="card class-block" aria-labelledby="class-transfer-title">
     <header class="panel-header">
       <div><h2 id="class-transfer-title">Knowledge transfer</h2><p id="class-transfer-description"></p></div>
-      <a class="button small ghost" id="class-export" href="/api/classification/export" hidden>Download results</a>
+      <a class="button small ghost" id="class-export" href="/api/massive/export" hidden>Download results</a>
     </header>
     <div class="class-transfer-tools">
       <label for="class-split">Evaluate on</label>
@@ -81,7 +80,7 @@
   </article>
 
   <article class="card class-block" aria-labelledby="class-history-title">
-    <header class="panel-header"><div><h2 id="class-history-title">Evaluation by adapter version</h2><p id="class-history-split"></p></div></header>
+    <header class="panel-header"><div><h2 id="class-history-title">Evaluation by adapter version</h2><p>Official MASSIVE validation split</p></div></header>
     <div class="table-scroll">
       <table class="class-history"><thead><tr><th scope="col">Version</th><th scope="col">Accuracy</th><th scope="col">Cross-entropy</th><th scope="col">Examples</th></tr></thead>
       <tbody id="class-history-rows"><tr><td colspan="4">Waiting for baseline evaluation</td></tr></tbody></table>
@@ -91,7 +90,7 @@
   <article class="card class-block" aria-labelledby="class-predict-title">
     <header class="panel-header"><div><h2 id="class-predict-title">Compare predictions</h2><p>Classify the same text with the baseline and shared adapter</p></div></header>
     <form id="class-predict" class="class-predict">
-      <label for="class-text" id="class-text-label">Text</label>
+      <label for="class-text">User request</label>
       <textarea id="class-text" rows="3" required maxlength="1000" placeholder="Enter text or choose an example"></textarea>
       <div class="class-examples" id="class-examples" aria-label="Examples"></div>
       <button id="class-predict-button" class="button secondary" type="submit" disabled>Compare predictions</button>
@@ -101,7 +100,7 @@
   </article>
 
   <details class="card class-block class-logs">
-    <summary>Classification run log</summary>
+    <summary>MASSIVE run log</summary>
     <pre id="class-log" tabindex="0">No run started.</pre>
   </details>
 </section>

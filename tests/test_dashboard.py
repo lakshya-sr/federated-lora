@@ -4,10 +4,9 @@ import tomllib
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from socket import create_connection
 from threading import Thread
-from time import monotonic, sleep
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import numpy as np
 
@@ -19,7 +18,7 @@ from fedlora.telemetry import file_sink
 
 
 class DashboardTests(unittest.TestCase):
-    def test_classifier_stop_closes_tcp_and_all_dropped_run_stays_on_baseline(self):
+    def test_massive_assets_and_api_are_mounted_without_the_incident_demo(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(__file__).resolve().parents[1] / "scripts"
             manager = RunManager(app, Path(directory), "unused", "unused")
@@ -27,51 +26,23 @@ class DashboardTests(unittest.TestCase):
                 service = Thread(target=server.serve_forever)
                 service.start()
                 address = f"http://127.0.0.1:{server.server_port}"
-
-                def api(route, payload=None):
-                    data = json.dumps(payload).encode() if payload is not None else None
-                    request = Request(
-                        f"{address}/api/classification/{route}", data=data,
-                        headers={"Content-Type": "application/json"},
-                    )
-                    with urlopen(request, timeout=5) as response:
-                        return json.load(response)
-
-                def wait_for(condition):
-                    deadline = monotonic() + 30
-                    while monotonic() < deadline:
-                        snapshot = api("run")
-                        if condition(snapshot):
-                            return snapshot
-                        self.assertNotEqual(snapshot["run"]["status"], "failed", snapshot["logs"])
-                        sleep(0.05)
-                    self.fail(f"Dashboard run did not reach the expected state: {snapshot['run']}")
-
                 try:
-                    api("run", {"rounds": 20})
-                    active = wait_for(lambda value: any(event["event"] == "client-start" for event in value["events"]))
-                    port = next(event["port"] for event in active["events"] if event["event"] == "listening")
-                    api("stop", {})
-                    stopped = wait_for(lambda value: value["run"]["status"] == "stopped")
-                    self.assertIsNone(stopped["active"])
-                    with self.assertRaises(OSError), create_connection(("127.0.0.1", port), timeout=1):
-                        pass
-
-                    api("run", {"rounds": 1, "dropout": 1})
-                    finished = wait_for(lambda value: value["run"]["status"] == "completed")
-                    self.assertNotEqual(finished["run"]["id"], active["run"]["id"])
-                    self.assertFalse(finished["run"]["checkpoint"])
-                    self.assertEqual(sum(
-                        event["event"] == "result" and event.get("status") == "dropped"
-                        for event in finished["events"]
-                    ), 3)
-                    results = api("export")
-                    self.assertEqual(results["version"], 0)
-                    self.assertEqual(results["pretrained"], results["federated"])
-                    self.assertFalse(results["adapter_saved"])
-                    prediction = api("predict", {"text": "The exchange dropped our connection."})
-                    self.assertEqual(len(prediction["base"]), 4)
-                    self.assertIsNone(prediction["shared"])
+                    with urlopen(address + "/", timeout=5) as response:
+                        page = response.read()
+                    self.assertIn(b'href="#massive"', page)
+                    self.assertIn(b'src="/massive.js"', page)
+                    self.assertNotIn(b'Incident routing', page)
+                    with urlopen(address + "/massive.js", timeout=5) as response:
+                        self.assertIn(b"/api/massive/options", response.read())
+                    with urlopen(address + "/massive.css", timeout=5) as response:
+                        self.assertIn(b"#massive", response.read())
+                    with urlopen(address + "/api/massive/options", timeout=5) as response:
+                        self.assertEqual(json.load(response)["defaults"]["clients"], 3)
+                    with urlopen(address + "/api/massive/run", timeout=5) as response:
+                        self.assertIsNone(json.load(response)["run"])
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(address + "/api/classification/options", timeout=5)
+                    self.assertEqual(error.exception.code, 404)
                 finally:
                     manager.close()
                     server.shutdown()

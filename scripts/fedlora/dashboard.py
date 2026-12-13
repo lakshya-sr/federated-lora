@@ -23,8 +23,7 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from .aggregation import FEDERATED_METHODS, FIXED_RANK_METHODS, ROUND_METHODS
-from .demos.classification import console as classification_demo
-from .demos.massive.console import CONSOLE as massive_demo
+from .demos.massive import console as massive_demo
 from .demos.processes import terminate
 from .inference.http import CHAT_LOG, InferenceHandler, chat_assets, chat_logger, configure_chat_logging
 from .checkpoint import CHECKPOINT_NAME
@@ -366,8 +365,7 @@ class RunManager:
 def handler_for(manager: RunManager):
     assets = chat_assets(STATIC / "index.html", STATIC / "styles.css")
     assets["/app.js"] = ((STATIC / "app.js").read_bytes(), "text/javascript; charset=utf-8")
-    classification_demo.add_assets(assets)
-    demos = (classification_demo.CONSOLE, massive_demo)
+    massive_demo.add_assets(assets)
 
     class Handler(InferenceHandler):
         model_output = log_dir = manager.output
@@ -393,7 +391,7 @@ def handler_for(manager: RunManager):
                 return
             elif url.path == "/api/run":
                 self.send_snapshot(url.query)
-            elif any(demo.get(self, manager, url) for demo in demos):
+            elif massive_demo.get(self, manager, url):
                 return
             elif url.path in ("/api/export/events", "/api/export/log"):
                 data = manager.snapshot()
@@ -426,7 +424,7 @@ def handler_for(manager: RunManager):
                     manager.start(payload)
                 elif self.path == "/api/stop":
                     manager.cancel("flower")
-                elif any(demo.post(self, manager, self.path, payload) for demo in demos):
+                elif massive_demo.post(self, manager, self.path, payload):
                     return
                 else:
                     self.send_error(HTTPStatus.NOT_FOUND)

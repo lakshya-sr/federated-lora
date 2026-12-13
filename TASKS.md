@@ -27,6 +27,8 @@ The previous Linux ARM64 build bundled web controls from revision `6c7d9fe` in a
 
 A hosted desktop release requires a configured Git remote and a workflow run. Evaluate an ARM64 APK once `DEVICE-01` establishes that native Python, NumPy, and Tokenizers can complete a real phone upload.
 
+For a desktop demo rehearsal, use [MASSIVE intents](STATE.md#massive-intent-classification-with-bert-tiny). The dashboard can train from cached assets and export scores for the BERT-Tiny baseline, shared adapter, and local-only controls.
+
 ## PERF-01 · Startup and training performance
 
 Deferring version-0 validation reduced median time to first commit for the GPT-Neo TinyStories demo from 24.2 s to 23.1 s on TCP and from 61.8 s to 51.1 s in Flower trace on the x86-64 CPU. Accepted updates, validation metrics, and checkpoint arrays matched in the paired runs. Warm-job latency and time to final validation increased. [Cold-start benchmark](outputs/cold-start/README.md)
