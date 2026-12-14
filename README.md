@@ -113,6 +113,27 @@ select **Start client**. The browser shows the upload acknowledgement.
 Omit `--web-ui` to start training directly in the terminal. Use the plain
 TCP connection on a trusted network.
 
+## Compare aggregation methods
+
+The benchmark runs every registered method across shared conditions: clean,
+random, correlated, and bursty upload loss, delayed replies, skewed client
+weights, and mixed ranks. It records final quality, convergence, upload bytes,
+and per-condition winners, then writes charts and a Markdown report. Fixed-rank
+methods are skipped only in the mixed-rank condition.
+
+Install the report extra for charting, then run the fast fixture matrix.
+
+```sh
+python -m pip install -e './scripts[report]'
+python -m fedlora.aggregation_study
+```
+
+The default writes to `outputs/aggregation-benchmark`. Use `--methods`,
+`--conditions`, `--seeds`, `--ticks`, and `--model` to change the matrix.
+Re-running with the same settings resumes completed cells; `--force` reruns
+them and `--no-charts` skips charting. For language-model measurements, pass a
+prepared backend with `--model`, `--dataset-dir`, and its evaluation options.
+
 ## Train with model weights
 
 - [TinyStories LLaMA](STATE.md#pretrained-tinystories-llama-on-lightweight-clients) prepares a shared base bundle and trains with NumPy and Tokenizers on TCP clients. The server publishes adapters in NPZ and GGUF.

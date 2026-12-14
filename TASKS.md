@@ -12,6 +12,7 @@ Use these task IDs with the handoff in [STATE.md](STATE.md). Statuses reflect ve
 | `PERF-01` | Profile startup, training, and adapter publication | GPT-Neo cold-start changes verified on TCP and Flower. LLaMA profiling and exporter changes verified on TCP loopback |
 | `FED-01` | Validate Flower Auto and compare synchronous and buffered scheduling | Auto verified in trace and live modes. Matched workload comparison remains open |
 | `EVAL-01` | Extend the dropout sweep to complete holdouts | Ready after choosing a runtime budget |
+| `EVAL-02` | Benchmark all aggregation methods across shared conditions | Complete for the fixture matrix and synthetic GPT-Neo smoke check. [Guide](STATE.md#compare-all-aggregation-methods) |
 
 ## FREEZE-01 · Feature freeze
 
@@ -62,3 +63,7 @@ Compare synchronous and buffered compact SVD using the same Dolly splits, model,
 ## EVAL-01 · Full-holdout dropout sweep
 
 Repeat the 10%, 30%, and 50% random, bursty, and capability-correlated schedules with complete global and client holdouts. Start with the [dropout sweep runner](STATE.md#run-the-dropout-rate-sweep) and pass `--eval-max-examples 0 --measure` to include the complete holdouts and influence metrics. Pair each run with its no-dropout control, use independent outage seeds, and preserve the split and trace hashes. Report per-client acceptance, worst-client perplexity, and influence Gini with variability across schedules. The [short sweep](outputs/dropout-sweep/summary.json) used eight global validation examples per split.
+
+## EVAL-02 · Aggregation method benchmark
+
+`python -m fedlora.aggregation_study` runs every registered method under a shared matrix of outage, delay, client-weight, and rank-heterogeneity conditions, then ranks quality and upload efficiency and writes charts. The fixture matrix and a synthetic GPT-Neo smoke run verified the runner, resumption, and charting. A full-holdout language-model benchmark with pre-trained weights remains open; the fixture results should not be used for model-quality claims. [Guide](STATE.md#compare-all-aggregation-methods)

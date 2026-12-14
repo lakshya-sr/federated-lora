@@ -58,7 +58,7 @@ physical phone with Termux and a compatible Tokenizers build.
 | Area | Where to start |
 | --- | --- |
 | Distributed training | [`distributed/`](scripts/fedlora/distributed) contains independent TCP server and client commands, the Flower apps, and local job preparation. [`live.py`](scripts/fedlora/live.py) schedules buffered live updates and [`simulation.py`](scripts/fedlora/simulation.py) handles seeded traces and versioned commits. |
-| Aggregation | [`aggregation/`](scripts/fedlora/aggregation) contains the registry and per-method implementations. The buffered server supports clipping, example caps, staleness discounts, and exact client influence diagnostics. |
+| Aggregation | [`aggregation/`](scripts/fedlora/aggregation) contains the registry and per-method implementations. The buffered server supports clipping, example caps, staleness discounts, and exact client influence diagnostics. [`aggregation_study.py`](scripts/fedlora/aggregation_study.py) benchmarks every method across shared conditions and writes charts. |
 | Demos | [`demos/`](scripts/fedlora/demos) contains TinyStories and MASSIVE intent classification workflows and their launchers. The NumPy fixture and synthetic GPT-Neo support fast local checks. |
 | Browser and inference | [`dashboard.py`](scripts/fedlora/dashboard.py) controls the server. [`client_web.py`](scripts/fedlora/distributed/client_web.py) controls a TCP client from a local browser. [`inference/`](scripts/fedlora/inference) contains checkpoint loading, inference, and Chat tools. |
 | Release | [`scripts/client_binary/`](scripts/client_binary) contains desktop CPU packaging and Linux ARM64 cross-builds. See [Android setup](#run-the-arm64-client-on-android-with-termux) for the source client. [GitHub Actions workflows](.github/workflows) configure the regression and binary jobs. |
@@ -77,6 +77,7 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 - **TinyStories GPT-Neo demo performance.** The demo uses supervised-token vocabulary projection, bounded length-aware evaluation batches, and client model reuse with a fresh optimizer per job. Optional diagnostics run off the publish path, and compact aggregation uses dense SVD when the reduced core reaches the layer size. On the measured x86-64 CPU, rank-2 warm job median fell from 1.02 s to 0.46 s, full holdout evaluation from 359 s to 207 s, and the two-client TCP run from 55.5 s to 37.8 s. Both TCP runs accepted all six updates. [Baseline](outputs/performance-profile/PERFORMANCE_PLAN.md) · [Stage comparison](outputs/tinystories-performance/stage-comparison.json) · [Optimized TCP trace](outputs/tinystories-performance/tcp-timeline.json)
 - **TinyStories GPT-Neo cold start.** TCP and Flower dispatch version 0 as soon as its adapter is ready and evaluate it during finalization. On the x86-64 CPU, median time to first commit fell from 24.2 s to 23.1 s on TCP and from 61.8 s to 51.1 s in Flower trace. Server peak RSS rose from 557 to 558 MiB and 798 to 806 MiB, respectively. The paired runs had identical sampled validation metrics, accepted updates, and checkpoint arrays. Warm latency and time to final validation increased. A separate Flower live run committed all 15 replies and saved version 5. [Cold-start benchmark](outputs/cold-start/README.md)
 - **Research results.** In the matched FP32 Dolly study, fixed-rank FedIT had the lowest final perplexity among federated methods. Under wide ranks, compact SVD's global perplexity rose 2.7% against its flat-rank run, compared with 53.9% for padded factor averaging. In the three-seed MASSIVE comparison, accuracy rose from 64.35% to 68.24% and the shared adapter beat local-only models on unseen intents in all nine device–seed comparisons. [Dolly results](outputs/matched-fp32/results.md), [MASSIVE results](#bert-tiny-on-amazon-massive)
+- **Aggregation benchmark.** A three-seed, eight-tick fixture run covered all seven methods across seven shared conditions, including mixed ranks for the five methods that support them, and wrote five charts, [the report](outputs/aggregation-benchmark/results.md), and raw run rows. [Summary metrics](outputs/aggregation-benchmark/summary.json)
 - **Client web UI.** The local browser panel configures, starts, and stops the TCP client and shows optimizer progress and acknowledged uploads. Desktop and mobile-size Chromium checks covered a real LLaMA upload and stopping a reconnect attempt. The previous 56.10 MiB Linux ARM64 build completed a rank-8 FP32 step at context 16 in emulated Debian 13. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. [Client controls](#control-a-client-in-the-browser) · [ARM64 verification](outputs/client-web-verification/arm-verified/client-status.json)
 - **Android deployment.** The project targets the `stories-llama` TCP client from source in native Termux. The remaining dependencies to verify are the Termux Python version and a Bionic-compatible Tokenizers build. A physical-phone upload is pending. An x86-64 Linux source run verified the NumPy fixture and a real rank-8, context-16 LLaMA upload through the web UI. The server published version 1 in NPZ and GGUF. [Native Termux setup](#run-the-arm64-client-on-android-with-termux) · [Source run](outputs/client-web-verification/native-source-check/llama-client-status.json)
 - **Generated evidence.** `outputs/` holds local caches, benchmark traces, checkpoints, verification records, and the feature-freeze Linux x86-64 executable. Git ignores this directory. Desktop and Linux packaging recipes can regenerate builds.
@@ -974,6 +975,32 @@ and full validation counts before producing the results table and charts.
 python -m fedlora.system_profile --model tinystories-2k --max-length 48 \
   --dataset-dir outputs/dolly-seed17 --output outputs/matched-fp32/system-profile.json
 ```
+
+### Compare all aggregation methods
+
+The benchmark runs every registered aggregation method across a shared condition
+matrix, ranks the methods by final quality and upload efficiency within each
+condition, and writes a Markdown report with convergence, quality, and cost
+charts. The default fast fixture matrix uses three seeds and eight ticks. The
+fixed-rank methods (`fedit` and `ffa-lora`) are omitted only from the mixed-rank
+condition, where they cannot run.
+
+```sh
+python -m pip install -e './scripts[report]'
+python -m fedlora.aggregation_study --output outputs/aggregation-benchmark
+```
+
+The default conditions cover clean training, 30% random, correlated, and
+bursty upload loss, delayed replies, skewed client weights, and mixed client
+ranks. Choose methods or conditions with `--methods` and `--conditions`, and
+change the model or training budget with `--model`, `--dataset-dir`, `--seeds`,
+and `--ticks`. Re-running with the same settings resumes completed cells;
+`--force` reruns them and `--no-charts` skips matplotlib. The report includes
+the primary lower-is-better metric, which is detected from the backend, and raw
+simulation rows remain in `runs/`. A language-model smoke run with synthetic
+GPT-Neo selected `synthetic_loss`; fixture results are for method comparison,
+not language-model quality claims. [Fixture report](outputs/aggregation-benchmark/results.md) ·
+[Charts](outputs/aggregation-benchmark/quality-heatmap.png)
 
 ### Run the paired dropout pilot
 
