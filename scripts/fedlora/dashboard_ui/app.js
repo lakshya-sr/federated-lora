@@ -530,7 +530,11 @@ function route() {
   $("rail-runtime").textContent = $(page).dataset.runtime || "Flower runtime";
   $("rail-mode").textContent = $(page).dataset.mode || "Local simulation";
   if (page === "settings" && section === "devices") $("profile-settings").scrollIntoView({ block: "nearest" });
-  else window.scrollTo(0, 0);
+  else {
+    window.scrollTo(0, 0);
+    // The browser applies a direct #view link after this handler, so repeat the reset on the next frame.
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  }
   if (page === "logs") {
     updateLogView();
     if (viewingInferenceLog()) refreshInferenceLog(true);
