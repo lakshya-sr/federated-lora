@@ -67,35 +67,34 @@ version, start the dashboard and open [MASSIVE intents](http://127.0.0.1:8765/#m
 See the [MASSIVE guide](STATE.md#massive-intent-classification-with-bert-tiny)
 for saved adapters, results, and offline runs.
 
-## Run local TCP clients
+## Run TCP training
 
-Open **Local TCP** in the training dashboard to start a loopback server and a
-custom roster of local clients. The default roster has three clients. Set
-each client's ID, rank, steps, precision, reply delay, and dropout. Select a
-model and aggregation method in **Server configuration**, then click
-**Start run**. The view shows registration, uploads, and adapter versions,
-and lets you download the run configuration and events.
-See the [Local TCP dashboard guide](STATE.md#launch-local-tcp-clients-from-the-dashboard)
-for model inputs and saved files.
-
-With a fixture server already listening on port 5100, launch three clients
-from the repository root.
+Start the dashboard-controlled server with one port. The command works with the
+fixture when only NumPy is installed:
 
 ```sh
-PYTHONPATH=scripts python -m fedlora.demos.random_clients --port 5100 --count 3 --seed 17
+PYTHONPATH=scripts python -m fedlora.server --port 5100
 ```
 
-The seed makes the ranks, steps, and reply delays reproducible. See the
-[two-terminal fixture example](STATE.md#run-independent-clients-over-tcp)
-for the matching server command, or
-[launch specific LLaMA clients with separate shards](STATE.md#launch-local-tinystories-llama-clients).
+The command starts the console and prefills the port. Open
+[http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp), choose
+**Remote clients** for devices on other machines, configure the model, data, and
+expected clients, then click **Start server**. The listener starts at that
+point and binds to `0.0.0.0:5100`; remote devices connect to this machine's LAN
+address. Choose **Local clients** to have the dashboard launch a client roster
+on loopback instead.
+
+The lower-level `fedlora.distributed.server` CLI remains available for scripted
+runs. See the [TCP dashboard guide](STATE.md#start-tcp-training-from-the-dashboard)
+for model inputs and saved files.
 
 ## Set up a server
 
-The server owns the model and aggregates client updates. Run the server
-commands from the repository root. For clients on other devices, bind the
-server to `0.0.0.0` and allow inbound TCP port `5100` in the firewall. Adjust
-`--min-clients`, `--max-clients`, and `--ticks` to match the planned roster.
+The server owns the model and aggregates client updates. The dashboard starts
+and configures it. Run the server command from the repository root; the only
+required option is the TCP port that remote clients will use. In **Remote
+clients** mode the training server binds to `0.0.0.0`, so allow that TCP port in
+the firewall.
 
 ### Server on Linux
 
@@ -116,26 +115,25 @@ python -m pip install --upgrade pip
 
 Continue only if `python3 --version` reports 3.11–3.13; install a supported
 Python first if it does not. For a fixture server, install only NumPy and start
-the TCP server:
+the dashboard-controlled server:
 
 ```sh
 python -m pip install 'numpy>=2.0.2,<3'
-PYTHONPATH=scripts python -m fedlora.distributed.server --model fixture \
-  --listen 0.0.0.0 --port 5100 --min-clients 1 --max-clients 1 \
-  --ticks 1 --join-timeout 180
+PYTHONPATH=scripts python -m fedlora.server --port 5100
 ```
 
-For the dashboard, model training, and chart reports, install the full server
-environment instead:
+For Flower runs, model training, and chart reports, install the full server
+environment and then start the same server:
 
 ```sh
 python -m pip install -e './scripts[training,report]'
-python -m fedlora.dashboard
+python -m fedlora.server --port 5100
 ```
 
-The dashboard's Local TCP control listens on loopback; use the CLI server above
-when clients run on other machines. If the server uses UFW, allow the port with
-`sudo ufw allow 5100/tcp`.
+Open [http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp).
+Choose **Remote clients** to accept device connections, configure the model and
+data in the dashboard, and click **Start server**. If the server uses UFW, allow
+the port with `sudo ufw allow 5100/tcp`.
 
 ### Server on WSL
 
@@ -164,24 +162,22 @@ Continue only if the Python version is 3.11–3.13. For a fixture server:
 
 ```sh
 python -m pip install 'numpy>=2.0.2,<3'
-PYTHONPATH=scripts python -m fedlora.distributed.server --model fixture \
-  --listen 0.0.0.0 --port 5100 --min-clients 1 --max-clients 1 \
-  --ticks 1 --join-timeout 180
+PYTHONPATH=scripts python -m fedlora.server --port 5100
 ```
 
-For the dashboard, model training, and chart reports:
+For Flower runs, model training, and chart reports:
 
 ```sh
 python -m pip install -e './scripts[training,report]'
-python -m fedlora.dashboard
+python -m fedlora.server --port 5100
 ```
 
-Open the dashboard at [http://127.0.0.1:8765](http://127.0.0.1:8765) from
-Windows. WSL2 uses NAT networking by default, so a server inside WSL is not
-automatically reachable from other devices. Local clients in the same WSL
-distribution can use `127.0.0.1`. For LAN clients, run the server on native
-Linux, or use mirrored networking on recent Windows 11 by adding this to
-`%USERPROFILE%\.wslconfig`:
+Open [http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp) from
+Windows and use the TCP server view. WSL2 uses NAT networking by default, so a
+server inside WSL is not automatically reachable from other devices. Local
+clients in the same WSL distribution can use `127.0.0.1`. For LAN clients, run
+the server on native Linux, or use mirrored networking on recent Windows 11 by
+adding this to `%USERPROFILE%\.wslconfig`:
 
 ```ini
 [wsl2]

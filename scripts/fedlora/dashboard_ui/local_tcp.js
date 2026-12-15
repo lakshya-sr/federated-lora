@@ -8,6 +8,12 @@
   const start = $("tcp-start");
   const stop = $("tcp-stop");
   const add = $("tcp-add");
+  const modeField = $("tcp-mode");
+  const rosterCard = $("tcp-roster-card");
+  const rosterFields = $("tcp-roster-fields");
+  const remoteNote = $("tcp-remote-note");
+  const startLabel = $("tcp-start-label");
+  const stopLabel = $("tcp-stop-label");
   const api = "/api/local-tcp/";
   const serverField = (name) => serverFields.querySelector(`[name="${name}"]`);
   let options;
@@ -32,11 +38,15 @@
   }
 
   function readValues(container) {
-    return Object.fromEntries([...container.querySelectorAll("input[name], select[name]")].map((field) => {
-      let value = field.type === "number" || field.name === "rank" ? Number(field.value) : field.value.trim();
-      if (field.name === "dropout-rate") value /= 100;
-      return [field.name, value];
-    }));
+    return Object.fromEntries(
+      [...container.querySelectorAll("input[name], select[name]")]
+        .filter(field => !field.disabled)
+        .map((field) => {
+          let value = field.type === "number" || field.name === "rank" ? Number(field.value) : field.value.trim();
+          if (field.name === "dropout-rate") value /= 100;
+          return [field.name, value];
+        }),
+    );
   }
 
   function addClient(values) {
@@ -55,6 +65,7 @@
   }
 
   function syncFields() {
+    const remote = modeField.value === "remote";
     const model = serverField("model").value;
     const llama = model === options.llama_model;
     const withData = options.data_models.includes(model);
@@ -63,8 +74,14 @@
     const context = serverField("max-length");
     context.max = llama ? 256 : 2048;
     if (Number(context.value) > Number(context.max)) context.value = context.max;
+    rosterCard.hidden = remote;
+    rosterFields.disabled = remote;
+    remoteNote.hidden = !remote;
+    startLabel.textContent = remote ? "Start server" : "Start run";
+    stopLabel.textContent = remote ? "Stop server" : "Stop run";
     for (const [selector, shown] of [
-      ["[data-tcp-data]", withData], ["[data-tcp-llama]", llama], ["[data-tcp-synthetic]", !withData],
+      ["[data-tcp-data]", withData], ["[data-tcp-llama]", llama],
+      ["[data-tcp-synthetic]", !withData], ["[data-tcp-remote]", remote],
     ]) {
       for (const label of form.querySelectorAll(selector)) {
         label.hidden = !shown;
@@ -98,15 +115,23 @@
   }
 
   function loadConfig(config) {
+    modeField.value = config.mode || "local";
     setValues(serverFields, config.server);
     roster.replaceChildren();
-    config.clients.forEach(addClient);
+    (config.clients || []).forEach(addClient);
     syncFields();
   }
 
   function receive(event) {
     if (event.event === "listening") address = `${event.host}:${event.port}`;
-    if (event.event === "registered") clientIds.set(String(event.client_id), event.device);
+    if (event.event === "registered") {
+      clientIds.set(String(event.client_id), event.device);
+      if (!devices.has(event.device)) {
+        devices.set(event.device, {
+          rank: event.rank, status: "Registered", uploads: 0, job: 0, step: 0, steps: event.steps,
+        });
+      }
+    }
     const device = devices.get(event.device || clientIds.get(String(event.client)));
     if (device) {
       if (event.event === "registered") Object.assign(device, { status: "Registered", rank: event.rank });
@@ -144,7 +169,8 @@
     $("tcp-error").hidden = !message;
     $("tcp-status").textContent = status[0].toUpperCase() + status.slice(1);
     $("tcp-address").textContent = address || "Server address pending";
-    $("tcp-registered").textContent = run ? `${clientIds.size} / ${devices.size}` : "—";
+    const expected = modeField.value === "remote" ? Number(serverField("client-count").value) : roster.children.length;
+    $("tcp-registered").textContent = run ? `${clientIds.size} / ${expected || "—"}` : "—";
     $("tcp-uploads").textContent = run ? [...devices.values()].reduce((sum, device) => sum + device.uploads, 0) : "—";
     $("tcp-version").textContent = version == null ? "—" : `v${version}`;
     $("tcp-validation").textContent = metric || "Waiting for evaluation";
@@ -254,6 +280,7 @@
   $("tcp-reset").addEventListener("click", () => loadConfig(options));
   serverField("model").addEventListener("change", syncFields);
   serverField("method").addEventListener("change", syncFields);
+  modeField.addEventListener("change", syncFields);
   form.addEventListener("invalid", (event) => {
     const details = event.target.closest("details");
     if (details) details.open = true;
@@ -261,7 +288,12 @@
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (start.disabled) return;
-    action("run", { server: readValues(serverFields), clients: [...roster.children].map(readValues) });
+    const remote = modeField.value === "remote";
+    action("run", {
+      mode: modeField.value,
+      server: readValues(serverFields),
+      clients: remote ? [] : [...roster.children].map(readValues),
+    });
   });
   stop.addEventListener("click", () => action("stop", {}));
   window.addEventListener("DOMContentLoaded", poll);

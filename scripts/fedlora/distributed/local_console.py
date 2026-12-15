@@ -29,8 +29,9 @@ SERVER_DEFAULTS = {
     "model": "fixture", "method": "compact", "port": 0, "ticks": 2, "seed": 17,
     "buffer-size": 3, "buffer-wait": 0.75, "reply-timeout": 120, "max-length": 64,
     "eval-max-examples": 24, "learning-rate": 0.005, "validation-file": "",
-    "llama-source": "", "llama-bundle": "",
+    "llama-source": "", "llama-bundle": "", "client-count": 1,
 }
+MODES = ("local", "remote")
 CLIENT_DEFAULTS = {
     "id": "", "rank": 8, "steps": 2, "examples": 20, "precision": "fp32",
     "reply-delay": 0, "dropout-rate": 0, "train-file": "",
@@ -45,10 +46,17 @@ DATA_MODELS = {"tinystories", LLAMA_MODEL}
 MAX_CLIENTS = 16
 
 
-def options() -> dict:
+def options(defaults: dict | None = None) -> dict:
+    defaults = defaults or {}
+    mode = defaults.get("mode", "local")
+    if mode not in MODES:
+        raise ValueError("Choose local or remote clients.")
+    server = SERVER_DEFAULTS | {
+        key: defaults[key] for key in SERVER_DEFAULTS if key in defaults
+    }
     return {
-        "server": SERVER_DEFAULTS, "client": CLIENT_DEFAULTS, "max_clients": MAX_CLIENTS,
-        "clients": DEFAULT_CLIENTS,
+        "server": server, "client": CLIENT_DEFAULTS, "max_clients": MAX_CLIENTS,
+        "clients": DEFAULT_CLIENTS, "mode": mode,
         "models": {name: MODELS[name] for name in SOCKET_MODELS}, "methods": FEDERATED_METHODS,
         "fixed_rank_methods": FIXED_RANK_METHODS, "ranks": RANKS, "precisions": CLIENT_PRECISIONS,
         "data_models": sorted(DATA_MODELS), "llama_model": LLAMA_MODEL,
@@ -84,22 +92,31 @@ def _path(value, root: Path, label: str, *, files=()) -> str:
 
 
 def validate(payload, root: Path) -> dict:
-    if not isinstance(payload, dict) or payload.keys() - {"server", "clients"}:
-        raise ValueError("Send server settings and a client roster.")
+    if not isinstance(payload, dict) or payload.keys() - {"server", "clients", "mode"}:
+        raise ValueError("Send server settings, a client roster, and a client mode.")
+    mode = payload.get("mode", "local")
+    if mode not in MODES:
+        raise ValueError("Choose local or remote clients.")
     server = _settings(payload.get("server", {}), SERVER_DEFAULTS, "Server")
     model, method = server["model"], server["method"]
     if model not in SOCKET_MODELS or method not in FEDERATED_METHODS:
         raise ValueError("Choose a supported TCP model and aggregation method.")
-    raw_clients = payload.get("clients", DEFAULT_CLIENTS)
-    if not isinstance(raw_clients, list) or not 1 <= len(raw_clients) <= MAX_CLIENTS:
-        raise ValueError(f"Choose between 1 and {MAX_CLIENTS} clients.")
+    raw_clients = payload.get("clients", DEFAULT_CLIENTS if mode == "local" else [])
+    if mode == "local":
+        if not isinstance(raw_clients, list) or not 1 <= len(raw_clients) <= MAX_CLIENTS:
+            raise ValueError(f"Choose between 1 and {MAX_CLIENTS} clients.")
+    elif not isinstance(raw_clients, list) or raw_clients:
+        raise ValueError("Remote mode has no local client roster.")
     integer, number = (int,), (int, float)
     _bounds(server, (
         ("port", 0, 65535, integer), ("ticks", 1, 100, integer), ("seed", 0, 2**32 - 1, integer),
         ("buffer-size", 1, MAX_CLIENTS, integer), ("buffer-wait", 0, 300, number),
         ("reply-timeout", 0.1, 3600, number), ("max-length", 16, 256 if model == LLAMA_MODEL else 2048, integer),
         ("eval-max-examples", 0, 100_000, integer), ("learning-rate", 0.00000001, 1, number),
+        ("client-count", 1, MAX_CLIENTS, integer),
     ), "Server")
+    if mode == "remote" and server["port"] == 0:
+        raise ValueError("Remote mode needs a fixed TCP port.")
     with_data = model in DATA_MODELS
     llama = model == LLAMA_MODEL
     server["validation-file"] = _path(server["validation-file"], root, "the validation JSONL") if with_data else ""
@@ -111,30 +128,31 @@ def validate(payload, root: Path) -> dict:
 
     clients = []
     names = set()
-    for index, request in enumerate(raw_clients, start=1):
-        label = f"Client {index}"
-        defaults = CLIENT_DEFAULTS | {"id": f"client-{index}"}
-        client = _settings(request, defaults, label)
-        name = client["id"]
-        if not isinstance(name, str) or not IDENTITY.fullmatch(name):
-            raise ValueError(f"{label} needs an ID of 1–64 letters, digits, dots, hyphens, or underscores.")
-        if name in names:
-            raise ValueError(f"Client ID {name} appears more than once.")
-        names.add(name)
-        if type(client["rank"]) is not int or client["rank"] not in RANKS:
-            raise ValueError(f"{label} needs rank 2, 4, 8, or 16.")
-        if method in FIXED_RANK_METHODS:
-            client["rank"] = 8
-        precisions = ("fp32",) if llama or model == "fixture" else CLIENT_PRECISIONS
-        if client["precision"] not in precisions:
-            raise ValueError(f"{label} needs {' or '.join(precisions)} precision for this model.")
-        _bounds(client, (
-            ("steps", 1, 64, integer), ("examples", 1, 1_000_000, integer),
-            ("reply-delay", 0, 300, number), ("dropout-rate", 0, 1, number),
-        ), label)
-        client["train-file"] = _path(client["train-file"], root, f"{label}'s training JSONL") if with_data else ""
-        clients.append(client)
-    return {"server": server, "clients": clients}
+    if mode == "local":
+        for index, request in enumerate(raw_clients, start=1):
+            label = f"Client {index}"
+            defaults = CLIENT_DEFAULTS | {"id": f"client-{index}"}
+            client = _settings(request, defaults, label)
+            name = client["id"]
+            if not isinstance(name, str) or not IDENTITY.fullmatch(name):
+                raise ValueError(f"{label} needs an ID of 1–64 letters, digits, dots, hyphens, or underscores.")
+            if name in names:
+                raise ValueError(f"Client ID {name} appears more than once.")
+            names.add(name)
+            if type(client["rank"]) is not int or client["rank"] not in RANKS:
+                raise ValueError(f"{label} needs rank 2, 4, 8, or 16.")
+            if method in FIXED_RANK_METHODS:
+                client["rank"] = 8
+            precisions = ("fp32",) if llama or model == "fixture" else CLIENT_PRECISIONS
+            if client["precision"] not in precisions:
+                raise ValueError(f"{label} needs {' or '.join(precisions)} precision for this model.")
+            _bounds(client, (
+                ("steps", 1, 64, integer), ("examples", 1, 1_000_000, integer),
+                ("reply-delay", 0, 300, number), ("dropout-rate", 0, 1, number),
+            ), label)
+            client["train-file"] = _path(client["train-file"], root, f"{label}'s training JSONL") if with_data else ""
+            clients.append(client)
+    return {"server": server, "clients": clients, "mode": mode}
 
 
 def _describe(run: "Run") -> dict:
@@ -150,7 +168,7 @@ def _describe(run: "Run") -> dict:
 
 def get(handler, manager: "RunManager", url) -> bool:
     if url.path == API + "options":
-        handler.send_json(options())
+        handler.send_json(options(manager.tcp_defaults))
     elif url.path == API + "run":
         handler.send_snapshot(url.query, workload=WORKLOAD, describe=_describe)
     elif url.path in (API + "events", API + "config"):
@@ -161,7 +179,7 @@ def get(handler, manager: "RunManager", url) -> bool:
             kind = "application/x-ndjson" if name == EVENTS else "application/json"
             handler.send_data(file.read_bytes(), kind, filename=f"{run.id}-{name}")
         else:
-            handler.send_json({"error": "Start a Local TCP run to download its records."}, HTTPStatus.NOT_FOUND)
+            handler.send_json({"error": "Start a TCP run to download its records."}, HTTPStatus.NOT_FOUND)
     else:
         return False
     return True
@@ -186,6 +204,7 @@ def _execute(manager: "RunManager", run: "Run") -> None:
     logs_path = run.directory / "tcp.log"
     server = run.settings["server"]
     clients = run.settings["clients"]
+    mode = run.settings.get("mode", "local")
     env = os.environ | {
         "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONUNBUFFERED": "1",
     }
@@ -205,8 +224,18 @@ def _execute(manager: "RunManager", run: "Run") -> None:
     try:
         (run.directory / CONFIG).write_text(json.dumps(run.settings, indent=2) + "\n", encoding="utf-8")
         events_path.touch()
-        flags = server | {"listen": "127.0.0.1", "events": events_path,
-                          "min-clients": len(clients), "max-clients": len(clients)}
+        flags = dict(server)
+        client_count = flags.pop("client-count", len(clients))
+        if mode == "remote":
+            flags.update({
+                "listen": "0.0.0.0", "events": events_path,
+                "min-clients": client_count, "max-clients": client_count,
+            })
+        else:
+            flags.update({
+                "listen": "127.0.0.1", "events": events_path,
+                "min-clients": len(clients), "max-clients": len(clients),
+            })
         if server["model"] == "tinystories":
             flags["checkpoint"] = run.directory / CHECKPOINT_NAME
         elif server["model"] == LLAMA_MODEL:
@@ -226,13 +255,14 @@ def _execute(manager: "RunManager", run: "Run") -> None:
             if children["TCP server"].poll() is not None or monotonic() >= deadline:
                 raise RuntimeError("The TCP server could not start. Check the process log.")
             run.stop.wait(0.05)
-        for client in clients:
-            if run.stop.is_set():
-                break
-            launch(f"Client {client['id']}", "client", client | {
-                "host": "127.0.0.1", "port": port, "seed": server["seed"],
-                "llama-bundle": server["llama-bundle"],
-            }, output)
+        if mode == "local":
+            for client in clients:
+                if run.stop.is_set():
+                    break
+                launch(f"Client {client['id']}", "client", client | {
+                    "host": "127.0.0.1", "port": port, "seed": server["seed"],
+                    "llama-bundle": server["llama-bundle"],
+                }, output)
         while not run.stop.is_set():
             manager.drain(run, events, logs, started_event="listening")
             statuses = {name: process.poll() for name, process in children.items()}

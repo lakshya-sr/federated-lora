@@ -197,17 +197,26 @@ class Run:
 
 
 class RunManager:
-    def __init__(self, app: Path, output: Path, flwr: str, superlink: str):
+    def __init__(
+        self, app: Path, output: Path, flwr: str | None, superlink: str | None,
+        *, tcp_defaults: dict | None = None,
+    ):
         self.app = app
         self.output = output
         self.flwr = flwr
         self.superlink = superlink
+        self.tcp_defaults = tcp_defaults or {}
         self.lock = Lock()
         self.run: Run | None = None
         self.runs: dict[str, Run] = {}
         self.thread: Thread | None = None
 
     def start(self, request: dict) -> None:
+        if not self.flwr or not self.superlink:
+            raise RuntimeError(
+                "Flower runtime not found. Install the project's Flower dependencies to start Flower runs; "
+                "the TCP server view does not need them."
+            )
         self.start_workload("flower", validate_settings(request, self.app.parent), self._execute)
 
     def start_workload(
@@ -316,6 +325,11 @@ class RunManager:
         link = cli = None
         error = None
         try:
+            if not self.flwr or not self.superlink:
+                raise RuntimeError(
+                    "Flower runtime not found. Install the project's Flower dependencies to start Flower runs; "
+                    "the TCP server view does not need them."
+                )
             with socket.socket() as reserved:
                 reserved.bind(("127.0.0.1", 0))
                 address = f"127.0.0.1:{reserved.getsockname()[1]}"
@@ -498,22 +512,9 @@ def find_command(name: str) -> str:
     return path
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--app-dir", type=Path, default=Path("scripts"))
-    parser.add_argument("--output", type=Path, default=Path("outputs/dashboard"))
-    args = parser.parse_args()
-    app = args.app_dir.resolve()
-    if not (app / "pyproject.toml").is_file():
-        parser.error("Run from the repository root or point --app-dir to the Flower app.")
-    cache = use_prepared_hf_cache(app.parent)
-    try:
-        manager = RunManager(app, args.output.resolve(), find_command("flwr"), find_command("flower-superlink"))
-    except RuntimeError as exc:
-        parser.error(str(exc))
-
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(manager)) as server:
+def serve_dashboard(manager: RunManager, port: int, cache: Path | None = None) -> None:
+    """Serve the dashboard and close its active run when the process exits."""
+    with ThreadingHTTPServer(("127.0.0.1", port), handler_for(manager)) as server:
         configure_chat_logging(manager.output)
         print(f"Training console at http://127.0.0.1:{server.server_port}", flush=True)
         if cache is not None:
@@ -530,6 +531,23 @@ def main() -> None:
             pass
         finally:
             manager.close()
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--app-dir", type=Path, default=Path("scripts"))
+    parser.add_argument("--output", type=Path, default=Path("outputs/dashboard"))
+    args = parser.parse_args(argv)
+    app = args.app_dir.resolve()
+    if not (app / "pyproject.toml").is_file():
+        parser.error("Run from the repository root or point --app-dir to the Flower app.")
+    cache = use_prepared_hf_cache(app.parent)
+    try:
+        manager = RunManager(app, args.output.resolve(), find_command("flwr"), find_command("flower-superlink"))
+    except RuntimeError as exc:
+        parser.error(str(exc))
+    serve_dashboard(manager, args.port, cache)
 
 
 if __name__ == "__main__":
