@@ -279,8 +279,28 @@ python --version
 python -c 'import numpy; print(numpy.__version__)'
 ```
 
-On ARM64 the architecture should be `aarch64`. Continue only if
-`python --version` reports 3.11–3.13; newer Termux versions are unverified. Keep
+On ARM64 the architecture should be `aarch64`. The project's declared support
+range is Python 3.11–3.13. Termux may currently provide Python 3.14; the source
+fixture client can be started directly from the checkout with
+`PYTHONPATH=scripts`, but Python 3.14 is outside the tested range and
+`pip install -e` refuses it. Use a supported Python version for the installed
+package and model-tokenizer paths.
+
+If the NumPy check fails with a missing C++ symbol such as
+`dlopen failed: cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm"`, the
+NumPy extension and Termux's `libc++` are out of sync. Upgrade Termux and
+reinstall the matching packages:
+
+```sh
+pkg update
+pkg upgrade -y
+pkg reinstall python-numpy
+python -c 'import numpy; print(numpy.__version__)'
+```
+
+If the symbol error persists, run `pkg reinstall libc++ python`. If NumPy was
+installed with pip, remove that copy first with
+`python -m pip uninstall -y numpy` and then reinstall the Termux package. Keep
 the sources in Termux private storage and name the checkout `federated-lora`:
 
 ```sh
@@ -288,7 +308,8 @@ git clone --depth 1 <repo-url> "$HOME/federated-lora"
 cd "$HOME/federated-lora"
 ```
 
-Start the fixture client while the phone and server are on the same Wi-Fi:
+Start the fixture client while the phone and server are on the same Wi-Fi.
+Use `--id` with two hyphens; `-id` is not accepted:
 
 ```sh
 PYTHONPATH=scripts python -m fedlora.distributed.client --web-ui \
