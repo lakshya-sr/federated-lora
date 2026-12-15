@@ -90,28 +90,216 @@ The seed makes the ranks, steps, and reply delays reproducible. See the
 for the matching server command, or
 [launch specific LLaMA clients with separate shards](STATE.md#launch-local-tinystories-llama-clients).
 
-## Connect a TCP client from another device
+## Set up a server
 
-Install NumPy on both devices using the quick-start setup. Run the following
-from the repository root on the server. The server waits for one fixture client.
+The server owns the model and aggregates client updates. Run the server
+commands from the repository root. For clients on other devices, bind the
+server to `0.0.0.0` and allow inbound TCP port `5100` in the firewall. Adjust
+`--min-clients`, `--max-clients`, and `--ticks` to match the planned roster.
+
+### Server on Linux
+
+Install Git and Python 3.11–3.13. On Debian or Ubuntu, check the Python version
+before creating the environment.
 
 ```sh
-PYTHONPATH=scripts python -m fedlora.distributed.server --model fixture \
-  --listen 0.0.0.0 --port 5100 --min-clients 1 --max-clients 1 --ticks 1 --join-timeout 180
+python3 --version
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-pip
+
+git clone <repo-url> federated-lora
+cd federated-lora
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
 ```
 
-On the client device, run the following from its copy of the repository.
-Replace `192.168.1.20` with the server's LAN address.
+Continue only if `python3 --version` reports 3.11–3.13; install a supported
+Python first if it does not. For a fixture server, install only NumPy and start
+the TCP server:
+
+```sh
+python -m pip install 'numpy>=2.0.2,<3'
+PYTHONPATH=scripts python -m fedlora.distributed.server --model fixture \
+  --listen 0.0.0.0 --port 5100 --min-clients 1 --max-clients 1 \
+  --ticks 1 --join-timeout 180
+```
+
+For the dashboard, model training, and chart reports, install the full server
+environment instead:
+
+```sh
+python -m pip install -e './scripts[training,report]'
+python -m fedlora.dashboard
+```
+
+The dashboard's Local TCP control listens on loopback; use the CLI server above
+when clients run on other machines. If the server uses UFW, allow the port with
+`sudo ufw allow 5100/tcp`.
+
+### Server on WSL
+
+On Windows, install WSL and Ubuntu from an elevated PowerShell:
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+Restart if prompted, open the Ubuntu terminal, and install the prerequisites and
+checkout inside the WSL filesystem:
+
+```sh
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-pip
+python3 --version
+
+git clone <repo-url> "$HOME/federated-lora"
+cd "$HOME/federated-lora"
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+```
+
+Continue only if the Python version is 3.11–3.13. For a fixture server:
+
+```sh
+python -m pip install 'numpy>=2.0.2,<3'
+PYTHONPATH=scripts python -m fedlora.distributed.server --model fixture \
+  --listen 0.0.0.0 --port 5100 --min-clients 1 --max-clients 1 \
+  --ticks 1 --join-timeout 180
+```
+
+For the dashboard, model training, and chart reports:
+
+```sh
+python -m pip install -e './scripts[training,report]'
+python -m fedlora.dashboard
+```
+
+Open the dashboard at [http://127.0.0.1:8765](http://127.0.0.1:8765) from
+Windows. WSL2 uses NAT networking by default, so a server inside WSL is not
+automatically reachable from other devices. Local clients in the same WSL
+distribution can use `127.0.0.1`. For LAN clients, run the server on native
+Linux, or use mirrored networking on recent Windows 11 by adding this to
+`%USERPROFILE%\.wslconfig`:
+
+```ini
+[wsl2]
+networkingMode=mirrored
+```
+
+Then run `wsl --shutdown` in PowerShell, restart Ubuntu, and allow TCP `5100` in
+Windows Firewall. On older WSL versions, configure port forwarding or run the
+server on native Linux.
+
+## Set up clients
+
+A source client needs the repository, Python 3.11–3.13, and NumPy for the
+fixture. It does not need the server's dashboard or model-training extras. Each
+client uses a unique `--id`; replace `192.168.1.20` below with the server's LAN
+address, or use `127.0.0.1` when both run on the same machine or WSL
+distribution. The examples enable `--web-ui`; omit it for a terminal-only
+client. Clients connect outbound to TCP port `5100`.
+
+### Client on Linux
+
+Install Git and Python, clone the repository, and create a NumPy environment:
+
+```sh
+python3 --version
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-pip
+
+git clone <repo-url> federated-lora
+cd federated-lora
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install 'numpy>=2.0.2,<3'
+```
+
+Continue only if `python3 --version` reports 3.11–3.13. Start the client and
+open [http://127.0.0.1:8766](http://127.0.0.1:8766) in the browser:
 
 ```sh
 PYTHONPATH=scripts python -m fedlora.distributed.client --web-ui \
-  --host 192.168.1.20 --port 5100 --id device-a --rank 2 --steps 1
+  --host 192.168.1.20 --port 5100 --id linux-client --rank 2 --steps 1
 ```
 
-Open the [client controls](http://127.0.0.1:8766) on the client device and
-select **Start client**. The browser shows the upload acknowledgement.
-Omit `--web-ui` to start training directly in the terminal. Use the plain
-TCP connection on a trusted network.
+The browser shows the upload acknowledgement after you select **Start client**.
+Model clients need additional data and model files; see the
+[client command reference](STATE.md#run-independent-clients-over-tcp).
+
+### Client on WSL
+
+Install WSL and Ubuntu from an elevated PowerShell, then open the Ubuntu
+terminal:
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+Install the prerequisites and checkout inside the WSL filesystem:
+
+```sh
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-pip
+python3 --version
+
+git clone <repo-url> "$HOME/federated-lora"
+cd "$HOME/federated-lora"
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install 'numpy>=2.0.2,<3'
+```
+
+Continue only if the Python version is 3.11–3.13. Start the client:
+
+```sh
+PYTHONPATH=scripts python -m fedlora.distributed.client --web-ui \
+  --host 192.168.1.20 --port 5100 --id wsl-client --rank 2 --steps 1
+```
+
+Open the client controls at [http://localhost:8766](http://localhost:8766) from
+Windows; WSL forwards loopback ports to the Windows host. If that does not open,
+use the WSL distribution's IP address. Outbound connections to a LAN server work
+normally without port forwarding.
+
+### Client on Termux
+
+Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or the
+[official releases](https://github.com/termux/termux-app/releases), not the
+Play Store build. Install Termux's Python and NumPy packages, then verify the
+architecture and Python version:
+
+```sh
+pkg update
+pkg install -y python python-numpy git
+dpkg --print-architecture
+python --version
+python -c 'import numpy; print(numpy.__version__)'
+```
+
+On ARM64 the architecture should be `aarch64`. Continue only if
+`python --version` reports 3.11–3.13; newer Termux versions are unverified. Keep
+the sources in Termux private storage and name the checkout `federated-lora`:
+
+```sh
+git clone --depth 1 <repo-url> "$HOME/federated-lora"
+cd "$HOME/federated-lora"
+```
+
+Start the fixture client while the phone and server are on the same Wi-Fi:
+
+```sh
+PYTHONPATH=scripts python -m fedlora.distributed.client --web-ui \
+  --host 192.168.1.20 --port 5100 --id termux-01 --rank 2 --steps 1
+```
+
+Open [http://127.0.0.1:8766](http://127.0.0.1:8766) in the phone browser. For a
+terminal-only run, omit `--web-ui`. The fixture client needs only Python and
+NumPy. A LLaMA client additionally needs a tokenizer build for Android/Bionic;
+see the [native Termux guide](STATE.md#run-the-arm64-client-on-android-with-termux)
+for that path and for copying the model bundle and training shard.
 
 ## Compare aggregation methods
 
