@@ -78,7 +78,7 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 - **TinyStories GPT-Neo cold start.** TCP and Flower dispatch version 0 as soon as its adapter is ready and evaluate it during finalization. On the x86-64 CPU, median time to first commit fell from 24.2 s to 23.1 s on TCP and from 61.8 s to 51.1 s in Flower trace. Server peak RSS rose from 557 to 558 MiB and 798 to 806 MiB, respectively. The paired runs had identical sampled validation metrics, accepted updates, and checkpoint arrays. Warm latency and time to final validation increased. A separate Flower live run committed all 15 replies and saved version 5. [Cold-start benchmark](outputs/cold-start/README.md)
 - **Research results.** In the matched FP32 Dolly study, fixed-rank FedIT had the lowest final perplexity among federated methods. Under wide ranks, compact SVD's global perplexity rose 2.7% against its flat-rank run, compared with 53.9% for padded factor averaging. In the three-seed MASSIVE comparison, accuracy rose from 64.35% to 68.24% and the shared adapter beat local-only models on unseen intents in all nine device–seed comparisons. [Dolly results](outputs/matched-fp32/results.md), [MASSIVE results](#bert-tiny-on-amazon-massive)
 - **Aggregation benchmark.** A three-seed, eight-tick fixture run covered all seven methods across seven shared conditions, including mixed ranks for the five methods that support them, and wrote five charts, [the report](outputs/aggregation-benchmark/results.md), and raw run rows. [Summary metrics](outputs/aggregation-benchmark/summary.json)
-- **Dashboard-controlled TCP server.** `python -m fedlora.server --port 5100` opened the console in remote-client mode and accepted a separate client on the prescribed port, completing version 1. The same view ran with the fixture in a NumPy-only environment without the Flower runtime; local roster mode retained its existing browser and regression checks. `--demo tinystories` and `--demo massive` opened the matching dashboard view. The browser check confirmed the **TinyStories LLaMA** and **Massive** labels, with `stories-llama` as the default overview and TCP model and LLaMA paths prefilled. [Browser check](outputs/remote-tcp-dashboard/browser-check.json) · [Demo check](outputs/remote-tcp-dashboard/demo-check.json) · [Default model check](outputs/remote-tcp-dashboard/default-model-check.json) · [Default run check](outputs/remote-tcp-dashboard/default-run-check.json)
+- **Dashboard-controlled TCP server.** The TCP server now uses one dynamic listener. Dashboard-launched simulated clients and remote network clients join the same `0.0.0.0` endpoint; clients can register after a local client has already trained, and the run remains active until **Stop server**. Clients without a local training file request a shard from the server's `client-*.jsonl` dataset directory. `python -m fedlora.server --port 5100` opens this view, and `--demo tinystories` and `--demo massive` select the starting dashboard. The default TCP model remains **TinyStories LLaMA 15M**, with prepared validation, dataset, and LLaMA paths prefilled. [Dynamic run](outputs/remote-tcp-dashboard/dynamic-run-check.json) · [Final default run](outputs/remote-tcp-dashboard/final-state.json) · [Browser check](outputs/remote-tcp-dashboard/browser-check.json) · [Demo check](outputs/remote-tcp-dashboard/demo-check.json) · [Default model check](outputs/remote-tcp-dashboard/default-model-check.json) · [Default run check](outputs/remote-tcp-dashboard/default-run-check.json)
 - **Client web UI.** The local browser panel configures, starts, and stops the TCP client and shows optimizer progress and acknowledged uploads. Desktop and mobile-size Chromium checks covered a real LLaMA upload and stopping a reconnect attempt. The previous 56.10 MiB Linux ARM64 build completed a rank-8 FP32 step at context 16 in emulated Debian 13. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. [Client controls](#control-a-client-in-the-browser) · [ARM64 verification](outputs/client-web-verification/arm-verified/client-status.json)
 - **Android deployment.** The project targets the `stories-llama` TCP client from source in native Termux. The remaining dependencies to verify are the Termux Python version and a Bionic-compatible Tokenizers build. A physical-phone upload is pending. An x86-64 Linux source run verified the NumPy fixture and a real rank-8, context-16 LLaMA upload through the web UI. The server published version 1 in NPZ and GGUF. [Native Termux setup](#run-the-arm64-client-on-android-with-termux) · [Source run](outputs/client-web-verification/native-source-check/llama-client-status.json)
 - **Generated evidence.** `outputs/` holds local caches, benchmark traces, checkpoints, verification records, and the feature-freeze Linux x86-64 executable. Git ignores this directory. Desktop and Linux packaging recipes can regenerate builds.
@@ -224,37 +224,52 @@ use:
 python -m fedlora.server --port 5100
 ```
 
-The command opens the console with **TCP server** preconfigured for **Remote
-clients** on port 5100. Open
+The command opens the console on the **TCP server** view with port 5100
+prefilled. Open
 [http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp), configure
-the model, validation data, aggregation method, expected client count, and
-LLaMA paths, then click **Start server**. Remote devices connect to the server's
-LAN address on the configured port. The console and TCP server start with only
-the base Python and NumPy dependencies; the fixture runs in that environment.
-Flower runs require the Flower runtime, and TinyStories LLaMA needs its
-tokenizer and model assets. Use `--dashboard-port` if port 8765 is occupied.
+the model, validation data, aggregation method, and LLaMA paths, then click
+**Start server**. The server binds to `0.0.0.0:5100`. The dashboard launches the
+configured local simulated clients and remote network clients can connect to the
+same address at any time. The server treats every connection the same. New
+clients participate in subsequent rounds or buffered dispatches. While the
+server is active, the **Add simulated client** action launches another local
+client with the default profile into the same run. The run stays active until
+**Stop server** is clicked; there is no expected-client count.
+The console and TCP server start with only the base Python and NumPy
+dependencies; the fixture runs in that environment. Flower runs require the
+Flower runtime, and TinyStories LLaMA needs its tokenizer and model assets. Use
+`--dashboard-port` if port 8765 is occupied.
 
 Pass `--demo massive` to open the **Massive** dashboard instead. The default
 `--demo tinystories` opens the **TinyStories LLaMA** TCP server view with
 TinyStories LLaMA 15M as the default model. GPT-Neo remains a model option
 inside the TinyStories LLaMA view; it is not a `--demo` value.
 
-The **Client mode** selector also retains **Local clients** mode. The default
-model is TinyStories LLaMA 15M; **Linear LoRA fixture** remains available for
-fast download-free runs. Add or remove local clients in **Client roster** and
-edit their IDs, ranks, steps, precision, reply delays, and upload dropout.
-FedIT and FFA-LoRA use rank 8 for every client. Under **Advanced server
-settings**, port `0` lets the OS choose a free loopback port in local mode.
+The default model is TinyStories LLaMA 15M; **Linear LoRA fixture** remains
+available for fast download-free runs. Add or remove local clients in **Client
+roster** and edit their IDs, ranks, steps, precision, reply delays, and upload
+dropout. A client whose **Jobs per client** budget is exhausted remains
+connected but receives no more work. FedIT and FFA-LoRA use rank 8 for every
+client. Under **Advanced server settings**, port `0` lets the OS choose an
+available port.
 
 For pretrained TinyStories, enter a validation JSONL on the server machine. For
 TinyStories LLaMA, also enter the source and exported bundle directories on the
-server. When a prepared validation file exists, the dashboard prefills the first
-`outputs/**/validation.jsonl` path; the LLaMA source and bundle are prefilled
-from a prepared sibling `hf/` and `bundle/` pair. In this checkout the default
-validation file is `outputs/cold-start/shards/validation.jsonl`. Remote clients
-need their own training shards and a copy of the LLaMA bundle. Paths refer to the
-machine running the server or dashboard and can be relative to the repository
-root. Select **Stop run** or **Stop server** to stop the active process group.
+server. When prepared assets exist, the dashboard prefills the first
+`outputs/**/validation.jsonl`, the first directory containing
+`client-*.jsonl` shards, and a prepared sibling `hf/` and `bundle/` pair. In
+this checkout the default validation file and dataset directory are
+`outputs/cold-start/shards/validation.jsonl` and `outputs/cold-start/shards`.
+Clients may bring their own `--train-file`. If a client connects without one, it
+requests a shard from the dataset directory; the server serves the available
+`client-*.jsonl` files in rotation. Remote clients still need a copy of the
+LLaMA bundle. Paths refer to the machine running the server or dashboard and can
+be relative to the repository root. Select **Stop server** to stop training and
+save the active run's artifacts.
+
+The lower-level `fedlora.distributed.server` CLI exposes the same behavior with
+`--dynamic` and `--dataset-dir` for scripted runs. It keeps accepting clients
+and stops each client after `--ticks` jobs until the server receives an interrupt.
 
 The **Client progress** table shows each device's latest job and uploads.
 The run writes `config.json`, `events.jsonl`, and `tcp.log` under
@@ -263,14 +278,16 @@ checkpoint there, and LLaMA publishes NPZ and GGUF files in `adapters/`.
 Download the configuration and events from the run view. The lower-level
 `fedlora.distributed.server` CLI remains available for scripted runs.
 
-A browser run with three different local client profiles completed two rounds
-and recorded six uploads. A second run stopped all local processes. The checks
-also covered downloads and the 390-pixel-wide layout. One-job TCP runs
-completed for synthetic GPT-Neo, pretrained TinyStories, and LLaMA, with
-the expected checkpoint and adapter files. A remote-mode browser check
-started the server from the TCP view, accepted a network client on the
-configured port, and completed version 1.
-[Browser verification](outputs/local-tcp-dashboard/browser-check.json) · [Model verification](outputs/local-tcp-dashboard/models/verification.json)
+A live dashboard run started two simulated clients that requested their
+training shards from the server's dataset directory. A separate client on the
+LAN address registered after version 1, uploaded an update, left, and the server
+committed version 2. The run remained active until it was stopped. A later
+default-settings LLaMA run completed two jobs for each of two simulated clients
+(version 2) and remained active; **Add simulated client** was available during
+the run. Earlier browser checks covered three different local client profiles,
+downloads, the 390-pixel-wide layout, and one-job runs for synthetic GPT-Neo,
+pretrained TinyStories, and LLaMA with the expected checkpoint and adapter files.
+[Dynamic run](outputs/remote-tcp-dashboard/dynamic-run-check.json) · [Final default run](outputs/remote-tcp-dashboard/final-state.json) · [Browser verification](outputs/local-tcp-dashboard/browser-check.json) · [Model verification](outputs/local-tcp-dashboard/models/verification.json)
 
 #### Chat with a model
 

@@ -97,6 +97,18 @@ def prepared_validation_file(root: Path) -> str:
     return ""
 
 
+def prepared_dataset_dir(root: Path, validation: str = "") -> str:
+    """Return a prepared directory of client-*.jsonl shards for dataset requests."""
+    if validation:
+        directory = (root / validation).parent
+        if any(directory.glob("client-*.jsonl")):
+            return str(directory.relative_to(root))
+    for shard in sorted((root / "outputs").glob("**/client-*.jsonl")):
+        if shard.is_file():
+            return str(shard.parent.relative_to(root))
+    return ""
+
+
 def validate_settings(request: dict, root: Path) -> dict:
     if not isinstance(request, dict) or request.keys() - DEFAULTS.keys():
         raise ValueError("Send a JSON object containing supported training settings.")
@@ -219,6 +231,9 @@ class RunManager:
         validation = prepared_validation_file(app.parent)
         if validation:
             detected["validation-file"] = validation
+        dataset = prepared_dataset_dir(app.parent, validation)
+        if dataset:
+            detected["dataset-dir"] = dataset
         self.tcp_defaults = detected | (tcp_defaults or {})
         self.demo = demo
         self.lock = Lock()

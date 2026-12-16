@@ -1,22 +1,23 @@
 <section id="local-tcp" class="view" aria-labelledby="tcp-title" data-runtime="TCP runtime" data-mode="TCP training" data-footer="TCP training" hidden>
   <div class="page-header run-hero">
     <div>
-      <h1 id="tcp-title">TCP training</h1>
-      <p>Configure a training server, then launch local clients or let remote devices connect.</p>
+      <h1 id="tcp-title">TCP server</h1>
+      <p>Run a training server. Simulated local clients and network devices connect to the same port.</p>
     </div>
     <div class="actions">
-      <button id="tcp-stop" class="button secondary" type="button" hidden><span class="stop-icon" aria-hidden="true"></span><span id="tcp-stop-label">Stop run</span></button>
-      <button id="tcp-start" class="button primary" type="submit" form="tcp-config" disabled><span class="play-icon" aria-hidden="true"></span><span id="tcp-start-label">Start run</span></button>
+      <button id="tcp-add-sim" class="button secondary" type="button" hidden title="Launch another local simulated client with the default profile">Add simulated client</button>
+      <button id="tcp-stop" class="button secondary" type="button" hidden><span class="stop-icon" aria-hidden="true"></span><span id="tcp-stop-label">Stop server</span></button>
+      <button id="tcp-start" class="button primary" type="submit" form="tcp-config" disabled><span class="play-icon" aria-hidden="true"></span><span id="tcp-start-label">Start server</span></button>
     </div>
   </div>
 
   <p class="notice" id="tcp-error" role="alert" hidden></p>
   <p class="notice informational" id="tcp-busy" hidden>Stop or finish the active dashboard run before starting a TCP run.</p>
-  <p class="notice informational" id="tcp-remote-note" hidden>Start the server with the configured port. Remote devices connect to this machine's LAN address on that port and provide their own rank, steps, and training shard.</p>
+  <p class="notice informational" id="tcp-remote-note">The server listens on all network interfaces. Local simulated clients and network devices use the same endpoint. Clients without a local training shard can request one from the server's dataset directory.</p>
 
   <div class="metric-grid">
     <article class="card metric"><div class="metric-label">Run status</div><strong id="tcp-status" role="status">Idle</strong><small id="tcp-address">Server address pending</small></article>
-    <article class="card metric"><div class="metric-label">Registered clients</div><strong id="tcp-registered">—</strong><small>TCP connections in this run</small></article>
+    <article class="card metric"><div class="metric-label">Active clients</div><strong id="tcp-registered">—</strong><small>Current TCP connections</small></article>
     <article class="card metric"><div class="metric-label">Client uploads</div><strong id="tcp-uploads">—</strong><small>Adapter replies received</small></article>
     <article class="card metric"><div class="metric-label">Adapter version</div><strong id="tcp-version">—</strong><small id="tcp-validation">Waiting for evaluation</small></article>
   </div>
@@ -26,12 +27,10 @@
       <article class="card tcp-card">
         <header class="panel-header"><h2>Server configuration</h2></header>
         <div class="tcp-fields" id="tcp-server">
-          <label>Client mode<select id="tcp-mode"><option value="local">Local clients</option><option value="remote">Remote clients</option></select></label>
           <label>Model<select name="model"></select></label>
           <label>Aggregation<select name="method"></select></label>
-          <label>Jobs per client<input name="ticks" type="number" min="1" max="100" required></label>
+          <label>Jobs per client<input name="ticks" type="number" min="1" max="100" required><small>Each new client is dispatched up to this many jobs</small></label>
           <label>Seed<input name="seed" type="number" min="0" max="4294967295" required></label>
-          <label data-tcp-remote>Expected clients<input name="client-count" type="number" min="1" max="16" required><small>Server waits for this many remote devices</small></label>
           <details class="tcp-wide">
             <summary>Advanced server settings</summary>
             <div class="tcp-fields tcp-extra">
@@ -42,6 +41,7 @@
               <label data-tcp-data>Context length<input name="max-length" type="number" min="16" max="2048" required></label>
               <label data-tcp-data>Validation examples<input name="eval-max-examples" type="number" min="0" max="100000" required><small>0 uses the full holdout</small></label>
               <label data-tcp-data>Learning rate<input name="learning-rate" type="number" min="0.00000001" max="1" step="any" required></label>
+              <label data-tcp-data>Dataset directory<input name="dataset-dir" type="text" placeholder="directory of client-*.jsonl shards"><small>Optional shard source for clients without local data</small></label>
             </div>
           </details>
           <label class="tcp-wide" data-tcp-data>Validation JSONL<input name="validation-file" type="text" placeholder="path/to/validation.jsonl" required></label>
@@ -73,7 +73,7 @@
       <label>Reply delay (s)<input name="reply-delay" type="number" min="0" max="300" step="any" required></label>
       <label>Upload dropout (%)<input name="dropout-rate" type="number" min="0" max="100" step="any" required></label>
       <div class="tcp-remove"><button class="button ghost small" type="button">Remove</button></div>
-      <label class="tcp-wide" data-tcp-data>Training shard JSONL<input name="train-file" type="text" placeholder="path/to/client-train.jsonl" required></label>
+      <label class="tcp-wide" data-tcp-data>Training shard JSONL<input name="train-file" type="text" placeholder="path/to/client-train.jsonl"><small>Leave blank to request a shard from the server</small></label>
     </div>
   </template>
 

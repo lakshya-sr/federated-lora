@@ -26,7 +26,7 @@ def listening_port(events: Path, server: subprocess.Popen, timeout: float = 30) 
     raise RuntimeError("training server did not open a port before the startup deadline")
 
 
-def terminate(process: subprocess.Popen | None) -> None:
+def terminate(process: subprocess.Popen | None, timeout: float = 4) -> None:
     if process is None or process.poll() is not None:
         return
     if os.name == "posix":
@@ -34,7 +34,7 @@ def terminate(process: subprocess.Popen | None) -> None:
     else:
         process.terminate()
     try:
-        process.wait(timeout=4)
+        process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         if os.name == "posix":
             os.killpg(process.pid, signal.SIGKILL)

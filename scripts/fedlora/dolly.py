@@ -44,8 +44,7 @@ class DollyData:
     fingerprint: str
 
 
-def _read(path: Path) -> tuple[tuple[Example, ...], str]:
-    raw = path.read_bytes()
+def _parse(raw: bytes) -> tuple[tuple[Example, ...], str]:
     rows = []
     prompts = set()
     for number, line in enumerate(raw.splitlines(), 1):
@@ -64,6 +63,10 @@ def _read(path: Path) -> tuple[tuple[Example, ...], str]:
         prompts.add(prompt)
         rows.append(row)
     return tuple(rows), sha256(raw).hexdigest()
+
+
+def _read(path: Path) -> tuple[tuple[Example, ...], str]:
+    return _parse(path.read_bytes())
 
 
 def _count_for_holdout(size: int, fraction: float) -> int:

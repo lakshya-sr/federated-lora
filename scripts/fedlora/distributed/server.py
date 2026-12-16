@@ -1,18 +1,21 @@
 """Host a federated LoRA run over TCP on one or several machines."""
 
 import argparse
+import base64
 import hmac
 import json
 import os
 import re
+import signal
 import socketserver
 import sys
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from math import isfinite
 from pathlib import Path
-from threading import Condition, Lock, Thread
+from threading import Condition, Event, Lock, Thread
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -24,8 +27,8 @@ from ..demos.llama import MODEL as LLAMA_MODEL
 from ..influence import BackgroundDiagnostics
 from ..live import Arrival, LiveSettings, Pending, run_buffered
 from ..local_cache import use_prepared_hf_cache
-from ..profiles import CLIENT_PRECISIONS, Profile
-from ..simulation import DemoRunConfig, Job, RunConfig, SaveFinal, TrainingResult, simulate
+from ..profiles import CLIENT_PRECISIONS, Profile, precision_metadata
+from ..simulation import DemoRunConfig, Job, Reply, RunConfig, SaveFinal, TrainingResult, UpdateBuffer, simulate
 from ..telemetry import EventSink, startup_stage
 from .data import read_local_examples
 from .protocol import (
@@ -37,6 +40,7 @@ IDENTITY = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
 SESSION = re.compile(r"[a-f0-9]{32}")
 RANKS = (2, 4, 8, 16)
 SOCKET_MODELS = ("fixture", "gpt-neo", "tinystories", LLAMA_MODEL)
+DATASET_CHUNK = 96 * 1024
 
 
 @dataclass
@@ -54,6 +58,63 @@ class Peer:
     ticket: Ticket | None = None
     left: bool = False
     last_seen: float = field(default_factory=monotonic)
+
+
+@dataclass(frozen=True)
+class DatasetLease:
+    shard: Path
+    size: int
+
+
+class DatasetStore:
+    """Offer prepared client shards to clients that connect without local data."""
+
+    def __init__(self, directory: Path | None):
+        self.directory = directory
+        self.files = sorted(directory.glob("client-*.jsonl")) if directory is not None else []
+        self.leases: dict[tuple[str, str], DatasetLease] = {}
+        self.next_file = 0
+        self.lock = Lock()
+        if directory is not None and not self.files:
+            raise ValueError(f"no client-*.jsonl training shards found in {directory}")
+
+    @property
+    def available(self) -> bool:
+        return bool(self.files)
+
+    def start(self, name: str, session: str) -> dict:
+        key = (name, session)
+        with self.lock:
+            lease = self.leases.get(key)
+            if lease is None:
+                if not self.files:
+                    raise ValueError("the server has no training shards for clients without local data")
+                shard = self.files[self.next_file % len(self.files)]
+                self.next_file += 1
+                lease = DatasetLease(shard, shard.stat().st_size)
+                self.leases[key] = lease
+            return {
+                "kind": "dataset", "shard": lease.shard.name, "bytes": lease.size,
+                "chunk": DATASET_CHUNK,
+            }
+
+    def chunk(self, name: str, session: str, shard: str, offset: int) -> dict:
+        key = (name, session)
+        with self.lock:
+            lease = self.leases.get(key)
+            if lease is None:
+                raise ValueError("request a dataset before reading its chunks")
+            if lease.shard.name != shard:
+                raise ValueError("this client session is assigned a different shard")
+            if not 0 <= offset <= lease.size:
+                raise ValueError("dataset offset is outside the assigned shard")
+            with lease.shard.open("rb") as stream:
+                stream.seek(offset)
+                data = stream.read(DATASET_CHUNK)
+            return {
+                "kind": "dataset-chunk", "offset": offset, "next": offset + len(data),
+                "bytes": lease.size, "data": base64.b64encode(data).decode("ascii"),
+            }
 
 
 def job_packet(ticket: Ticket) -> Packet:
@@ -76,11 +137,14 @@ class Mailbox:
     def __init__(
         self, options: dict, config: RunConfig, settings: LiveSettings, maximum: int, emit: EventSink,
         *, requires_local_data: bool = False, supported_precisions: tuple[str, ...] = CLIENT_PRECISIONS,
+        dynamic: bool = False, datasets: DatasetStore | None = None,
     ):
         self.options, self.config, self.settings = options, config, settings
         self.maximum, self.emit = maximum, emit
         self.requires_local_data = requires_local_data
         self.supported_precisions = supported_precisions
+        self.dynamic = dynamic
+        self.datasets = datasets
         self.condition = Condition()
         self.peers: dict[str, Peer] = {}
         self.by_id: dict[int, Peer] = {}
@@ -89,13 +153,19 @@ class Mailbox:
         self.final: dict | None = None
 
     def _register(self, fields: dict, name: str, session: str) -> Packet:
+        if self.final is not None:
+            raise ValueError("this server run has finished")
         previous = self.peers.get(name)
         if previous:
             if not hmac.compare_digest(previous.session, session):
                 raise ValueError(f"device ID {name} already belongs to a client in this run")
+            if self.dynamic and previous.left:
+                previous.left = False
+                self.emit({"event": "reconnected", "client": previous.profile.client_id, "device": name})
+                self.condition.notify_all()
             previous.last_seen = monotonic()
             return Packet({"kind": "registered", "options": self.options, "profile": asdict(previous.profile)})
-        if self.sealed:
+        if self.sealed and not self.dynamic:
             raise ValueError("training has begun and registration is closed for this run")
         if len(self.peers) >= self.maximum:
             raise ValueError("the server has reached its configured client limit")
@@ -121,10 +191,32 @@ class Mailbox:
 
     def handle(self, packet: Packet) -> Packet:
         fields = packet.fields
+        kind = fields.get("kind")
+        if kind == "hello":
+            return Packet({
+                "kind": "hello", "options": self.options,
+                "dataset": bool(self.datasets and self.datasets.available),
+            })
+        if kind in ("dataset-start", "dataset-chunk"):
+            if self.final is not None:
+                raise ValueError("this server run has finished")
+            if not self.requires_local_data:
+                raise ValueError("this workload does not use a training dataset")
+            if self.datasets is None:
+                raise ValueError("the server has no training shards available")
+            name, session = fields.get("device"), fields.get("session")
+            if not isinstance(name, str) or not IDENTITY.fullmatch(name) or not isinstance(session, str) or not SESSION.fullmatch(session):
+                raise ValueError("invalid device ID or session")
+            if kind == "dataset-start":
+                return Packet(self.datasets.start(name, session))
+            shard = fields.get("shard")
+            if not isinstance(shard, str) or not shard:
+                raise ValueError("dataset-chunk requires a shard name")
+            offset = integer(fields, "offset", 0, 1_000_000_000)
+            return Packet(self.datasets.chunk(name, session, shard, offset))
         name, session = fields.get("device"), fields.get("session")
         if not isinstance(name, str) or not IDENTITY.fullmatch(name) or not isinstance(session, str) or not SESSION.fullmatch(session):
             raise ValueError("invalid device ID or session")
-        kind = fields.get("kind")
         with self.condition:
             if kind == "register":
                 return self._register(fields, name, session)
@@ -206,6 +298,14 @@ class Mailbox:
                     raise RuntimeError(f"only {len(active)} clients registered before the deadline, need {minimum}")
                 self.condition.wait((ready_at or deadline) - now)
 
+    def active_profiles(self) -> dict[int, Profile]:
+        with self.condition:
+            return {key: peer.profile for key, peer in self.by_id.items() if not peer.left}
+
+    def wait(self, timeout: float) -> None:
+        with self.condition:
+            self.condition.wait(timeout)
+
     def dispatch(self, tasks: Sequence[Pending]) -> list[str]:
         keys = []
         with self.condition:
@@ -225,7 +325,7 @@ class Mailbox:
             self.arrivals.clear()
             return arrivals
 
-    def train_round(self, jobs: Sequence[Job]) -> dict[int, TrainingResult]:
+    def train_round(self, jobs: Sequence[Job], *, stop: Event | None = None) -> dict[int, TrainingResult]:
         now = monotonic()
         tasks = [Pending(job.profile.client_id, job, now) for job in jobs]
         pending = {}
@@ -241,11 +341,13 @@ class Mailbox:
                 self.emit({"event": "result", "client": task.client_id, "attempt": job.tick, "status": "disconnected"})
         trained = {}
         while pending:
+            if stop is not None and stop.is_set():
+                break
             with self.condition:
                 arrived = [self.arrivals.pop(key) for key in pending if key in self.arrivals]
                 left = now + self.settings.reply_timeout - monotonic()
                 if not arrived and left > 0:
-                    self.condition.wait(left)
+                    self.condition.wait(min(left, 0.25) if stop is not None else left)
                     continue
             for arrival in arrived:
                 task = pending.pop(arrival.message_id)
@@ -315,23 +417,199 @@ class Network:
             raise ValueError("join and shutdown timers must be finite and nonnegative")
 
 
+def run_dynamic_sync(
+    config: RunConfig, initial: Adapter, evaluate: Callable[[Adapter], dict],
+    mailbox: Mailbox, emit: EventSink, stop: Event, *,
+    save_final: SaveFinal | None = None, save_commit: SaveFinal | None = None,
+    evaluate_on_commit: bool = False,
+) -> None:
+    """Run round-based methods while clients may join or leave between rounds."""
+    buffer = UpdateBuffer(config, initial, config.max_wait)
+    attempts: dict[int, int] = {}
+    emit({"event": "initial", "version": buffer.version, **precision_metadata(()), **evaluate(initial)})
+    while not stop.is_set():
+        active = mailbox.active_profiles()
+        for client_id in active:
+            attempts.setdefault(client_id, 0)
+        ready = [
+            profile for client_id, profile in sorted(active.items())
+            if attempts.get(client_id, 0) < config.ticks
+        ]
+        if not ready:
+            mailbox.wait(0.25)
+            continue
+        jobs = {}
+        for profile in ready:
+            attempt = attempts[profile.client_id]
+            jobs[profile.client_id] = buffer.job(profile, attempt)
+            attempts[profile.client_id] = attempt + 1
+        trained = mailbox.train_round(list(jobs.values()), stop=stop)
+        now = monotonic()
+        replies = []
+        for client_id, result in sorted(trained.items()):
+            job = jobs.get(client_id)
+            if job is None:
+                continue
+            try:
+                job.validate(result.adapter)
+            except ValueError as error:
+                emit({
+                    "event": "result", "status": "invalid", "client": client_id,
+                    "attempt": job.tick, "dispatch_version": job.version, "reason": str(error),
+                })
+                continue
+            replies.append(Reply(job, result.adapter))
+        for reply in replies:
+            buffer.offer(reply, now)
+        accepted = buffer.commit(now, force=True, emit=emit)
+        if accepted:
+            if save_commit is not None:
+                save_commit(buffer.version, buffer.current)
+            metrics = evaluate(buffer.current) if evaluate_on_commit else {}
+            emit({"event": "commit", "version": buffer.version, "accepted_ages": accepted, **metrics})
+        emit({
+            "event": "tick", "version": buffer.version, "accepted": accepted,
+            "missing": sorted(set(jobs) - set(trained)), "trained": len(trained),
+        })
+    metrics = evaluate(buffer.current)
+    if save_final is not None:
+        save_final(buffer.version, buffer.current)
+    emit({"event": "final", "version": buffer.version, **metrics})
+
+
+def run_dynamic_buffered(
+    config: RunConfig, settings: LiveSettings, initial: Adapter, evaluate: Callable[[Adapter], dict],
+    mailbox: Mailbox, emit: EventSink, stop: Event, *,
+    save_final: SaveFinal | None = None, save_commit: SaveFinal | None = None,
+    evaluate_on_commit: bool = False,
+) -> None:
+    """Continuously dispatch buffered methods to the clients that currently need jobs."""
+    buffer = UpdateBuffer(config, initial, settings.buffer_wait)
+    pending: dict[str, Pending] = {}
+    attempts: dict[int, int] = {}
+    outcomes: Counter[str] = Counter()
+    emit({"event": "initial", "version": buffer.version, **precision_metadata(()), **evaluate(initial)})
+
+    def result_event(task: Pending, status: str, now: float, **details) -> dict:
+        outcomes[status] += 1
+        return {
+            "event": "result", "status": status, "client": task.client_id,
+            "attempt": task.job.tick, "dispatch_version": task.job.version,
+            "server_version": buffer.version, "elapsed_seconds": now - task.sent_at,
+            **details,
+        }
+
+    while not stop.is_set():
+        active = mailbox.active_profiles()
+        for client_id in active:
+            attempts.setdefault(client_id, 0)
+        if pending:
+            for arrival in mailbox.collect(pending):
+                task = pending.pop(arrival.message_id, None)
+                if task is None:
+                    continue
+                now = monotonic()
+                received_at = now if arrival.received_at is None else arrival.received_at
+                if received_at - task.sent_at >= settings.reply_timeout:
+                    emit(result_event(task, "timed-out", now))
+                    continue
+                if arrival.result is None:
+                    emit(result_event(task, arrival.status, now, reason=arrival.reason))
+                    continue
+                result = arrival.result
+                try:
+                    task.job.validate(result.adapter)
+                except (KeyError, TypeError, ValueError) as error:
+                    emit(result_event(task, "invalid", now, reason=str(error)))
+                    continue
+                reason = buffer.offer(Reply(task.job, result.adapter), now)
+                emit(result_event(
+                    task, reason or "buffered", now, age=buffer.version - task.job.version,
+                    input_tokens=result.input_tokens, supervised_tokens=result.supervised_tokens,
+                    frozen_parameter_bytes=result.frozen_parameter_bytes,
+                ))
+        now = monotonic()
+        for message_id, task in list(pending.items()):
+            if now - task.sent_at >= settings.reply_timeout:
+                del pending[message_id]
+                emit(result_event(task, "timed-out", now))
+        accepted = buffer.commit(
+            now, force=False, policy_log=None, measurement=None, emit=emit, defer_influence=True,
+        )
+        if accepted:
+            if save_commit is not None:
+                save_commit(buffer.version, buffer.current)
+            metrics = evaluate(buffer.current) if evaluate_on_commit else {}
+            emit({"event": "commit", "version": buffer.version, "accepted_ages": accepted, **metrics})
+        busy = {task.node for task in pending.values()}
+        outgoing = []
+        for client_id, profile in sorted(active.items()):
+            if client_id in busy or attempts.get(client_id, 0) >= config.ticks or buffer.has_client(client_id):
+                continue
+            job = buffer.job(profile, attempts[client_id])
+            attempts[client_id] += 1
+            outgoing.append(Pending(client_id, job, now))
+        if outgoing:
+            ids = mailbox.dispatch(outgoing)
+            if not ids:
+                ids = [""] * len(outgoing)
+            for task, message_id in zip(outgoing, ids, strict=True):
+                if not message_id:
+                    emit(result_event(task, "dispatch-rejected", monotonic()))
+                    continue
+                pending[message_id] = task
+                emit({
+                    "event": "dispatch", "client": task.client_id, "attempt": task.job.tick,
+                    "dispatch_version": task.job.version,
+                    "adapter_download_bytes": task.job.download_bytes(),
+                })
+        stop.wait(0.1)
+    metrics = evaluate(buffer.current)
+    if save_final is not None:
+        save_final(buffer.version, buffer.current)
+    emit({
+        "event": "final", "version": buffer.version, "attempted": sum(attempts.values()),
+        "outcomes": dict(outcomes), **metrics,
+    })
+
+
 def serve(
     network: Network, config: RunConfig, settings: LiveSettings, *,
     client_options: dict, load_backend: Callable[[], Backend], emit: EventSink,
     save_final: SaveFinal | None = None, save_commit: SaveFinal | None = None, measure: bool = False, token: str = "",
     requires_local_data: bool = False, supported_precisions: tuple[str, ...] = CLIENT_PRECISIONS,
     evaluate_on_commit: bool = False, defer_diagnostics: bool = False,
+    dynamic: bool = False, stop: Event | None = None, dataset_dir: Path | None = None,
 ) -> None:
     """Coordinate clients for any task that supplies a LoRA backend."""
+    datasets = DatasetStore(dataset_dir) if dataset_dir is not None else None
     mailbox = Mailbox(
         client_options, config, settings, network.max_clients, emit,
         requires_local_data=requires_local_data, supported_precisions=supported_precisions,
+        dynamic=dynamic, datasets=datasets,
     )
+    stop = stop if stop is not None else Event()
     with TCPServer(network.address, mailbox, token) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         emit({"event": "listening", "host": server.server_address[0], "port": server.server_address[1]})
         try:
+            if dynamic:
+                backend = load_backend()
+                initial, evaluate = backend.initial_adapter(config.global_rank), backend.evaluate
+                if config.synchronous:
+                    run_dynamic_sync(
+                        config, initial, evaluate, mailbox, emit, stop,
+                        save_final=save_final, save_commit=save_commit, evaluate_on_commit=evaluate_on_commit,
+                    )
+                else:
+                    run_dynamic_buffered(
+                        config, settings, initial, evaluate, mailbox, emit, stop,
+                        save_final=save_final, save_commit=save_commit, evaluate_on_commit=evaluate_on_commit,
+                    )
+                mailbox.finish()
+                sleep(network.shutdown_grace)
+                return
             profiles = mailbox.roster(network.min_clients, network.join_timeout, network.join_window)
             emit({
                 "event": "roster", "profiles": [
@@ -432,6 +710,17 @@ def run(args: argparse.Namespace) -> None:
         publisher = open_publisher(args.llama_source, args.llama_bundle, args.llama_adapters, args.llama_cpp)
         options["base_sha256"] = publisher.base
 
+    stop = Event()
+    if args.dynamic:
+        def request_stop(*_args):
+            stop.set()
+
+        for number in (signal.SIGINT, signal.SIGTERM):
+            try:
+                signal.signal(number, request_stop)
+            except (OSError, ValueError):
+                pass
+
     with publisher as artifacts:
         serve(
             Network((args.listen, args.port), args.min_clients, args.max_clients, args.join_timeout,
@@ -441,7 +730,8 @@ def run(args: argparse.Namespace) -> None:
             save_commit=artifacts.submit if artifacts is not None else None, measure=args.measure,
             token=os.environ.get(TOKEN_ENV, ""), requires_local_data=tinystories,
             supported_precisions=("fp32",) if llama or args.model == "fixture" else CLIENT_PRECISIONS,
-            defer_diagnostics=tinystories,
+            defer_diagnostics=tinystories, dynamic=args.dynamic, stop=stop if args.dynamic else None,
+            dataset_dir=args.dataset_dir,
         )
 
 
@@ -464,6 +754,8 @@ def main() -> None:
     parser.add_argument("--llama-cpp", type=Path)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--events", type=Path, help="append JSON lines to this file as well as stdout")
+    parser.add_argument("--dataset-dir", type=Path, help="directory of client-*.jsonl shards for clients without local data")
+    parser.add_argument("--dynamic", action="store_true", help="keep accepting clients and training each for --ticks jobs until stopped")
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--ticks", type=int, default=4)
     parser.add_argument("--method", choices=FEDERATED_METHODS, default="compact")

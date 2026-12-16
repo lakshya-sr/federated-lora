@@ -7,13 +7,8 @@
   const serverFields = $("tcp-server");
   const start = $("tcp-start");
   const stop = $("tcp-stop");
+  const addSim = $("tcp-add-sim");
   const add = $("tcp-add");
-  const modeField = $("tcp-mode");
-  const rosterCard = $("tcp-roster-card");
-  const rosterFields = $("tcp-roster-fields");
-  const remoteNote = $("tcp-remote-note");
-  const startLabel = $("tcp-start-label");
-  const stopLabel = $("tcp-stop-label");
   const api = "/api/local-tcp/";
   const serverField = (name) => serverFields.querySelector(`[name="${name}"]`);
   let options;
@@ -30,6 +25,7 @@
   let address, version, metric;
   const devices = new Map();
   const clientIds = new Map();
+  const activeClients = new Set();
 
   function setValues(container, values) {
     for (const field of container.querySelectorAll("input[name], select[name]")) {
@@ -65,7 +61,6 @@
   }
 
   function syncFields() {
-    const remote = modeField.value === "remote";
     const model = serverField("model").value;
     const llama = model === options.llama_model;
     const withData = options.data_models.includes(model);
@@ -74,14 +69,9 @@
     const context = serverField("max-length");
     context.max = llama ? 256 : 2048;
     if (Number(context.value) > Number(context.max)) context.value = context.max;
-    rosterCard.hidden = remote;
-    rosterFields.disabled = remote;
-    remoteNote.hidden = !remote;
-    startLabel.textContent = remote ? "Start server" : "Start run";
-    stopLabel.textContent = remote ? "Stop server" : "Stop run";
     for (const [selector, shown] of [
       ["[data-tcp-data]", withData], ["[data-tcp-llama]", llama],
-      ["[data-tcp-synthetic]", !withData], ["[data-tcp-remote]", remote],
+      ["[data-tcp-synthetic]", !withData],
     ]) {
       for (const label of form.querySelectorAll(selector)) {
         label.hidden = !shown;
@@ -107,15 +97,14 @@
       }
       precision.disabled = fp32Only;
       const remove = row.querySelector("button");
-      remove.disabled = roster.children.length === 1;
       remove.setAttribute("aria-label", `Remove client ${index + 1}`);
+      row.querySelector('[name="train-file"]').required = withData && !serverField("dataset-dir").value.trim();
     });
     $("tcp-roster-count").textContent = `${roster.children.length} of ${options.max_clients} local clients`;
     add.disabled = roster.children.length >= options.max_clients;
   }
 
   function loadConfig(config) {
-    modeField.value = config.mode || "local";
     setValues(serverFields, config.server);
     roster.replaceChildren();
     (config.clients || []).forEach(addClient);
@@ -126,11 +115,22 @@
     if (event.event === "listening") address = `${event.host}:${event.port}`;
     if (event.event === "registered") {
       clientIds.set(String(event.client_id), event.device);
+      activeClients.add(event.device);
       if (!devices.has(event.device)) {
         devices.set(event.device, {
           rank: event.rank, status: "Registered", uploads: 0, job: 0, step: 0, steps: event.steps,
         });
       }
+    }
+    if (event.event === "reconnected") {
+      activeClients.add(event.device);
+      const connection = devices.get(event.device);
+      if (connection) connection.status = "Registered";
+    }
+    if (event.event === "disconnect") {
+      activeClients.delete(event.device);
+      const connection = devices.get(event.device);
+      if (connection) connection.status = "Disconnected";
     }
     const device = devices.get(event.device || clientIds.get(String(event.client)));
     if (device) {
@@ -163,14 +163,15 @@
     start.disabled = busy || !connected || !!active;
     stop.hidden = !running;
     stop.disabled = busy || !connected || status === "stopping";
+    addSim.hidden = !running;
+    addSim.disabled = busy || !connected || status === "stopping" || !address;
     $("tcp-busy").hidden = !active || running;
     const message = connectionError || actionError || run?.error || "";
     $("tcp-error").textContent = message;
     $("tcp-error").hidden = !message;
     $("tcp-status").textContent = status[0].toUpperCase() + status.slice(1);
     $("tcp-address").textContent = address || "Server address pending";
-    const expected = modeField.value === "remote" ? Number(serverField("client-count").value) : roster.children.length;
-    $("tcp-registered").textContent = run ? `${clientIds.size} / ${expected || "—"}` : "—";
+    $("tcp-registered").textContent = run ? String(activeClients.size) : "—";
     $("tcp-uploads").textContent = run ? [...devices.values()].reduce((sum, device) => sum + device.uploads, 0) : "—";
     $("tcp-version").textContent = version == null ? "—" : `v${version}`;
     $("tcp-validation").textContent = metric || "Waiting for evaluation";
@@ -218,6 +219,7 @@
         actionError = "";
         devices.clear();
         clientIds.clear();
+        activeClients.clear();
         if (update.run) {
           loadConfig(update.run.settings);
           for (const client of update.run.settings.clients) {
@@ -280,7 +282,7 @@
   $("tcp-reset").addEventListener("click", () => loadConfig(options));
   serverField("model").addEventListener("change", syncFields);
   serverField("method").addEventListener("change", syncFields);
-  modeField.addEventListener("change", syncFields);
+  serverField("dataset-dir").addEventListener("input", syncFields);
   form.addEventListener("invalid", (event) => {
     const details = event.target.closest("details");
     if (details) details.open = true;
@@ -288,14 +290,13 @@
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (start.disabled) return;
-    const remote = modeField.value === "remote";
     action("run", {
-      mode: modeField.value,
       server: readValues(serverFields),
-      clients: remote ? [] : [...roster.children].map(readValues),
+      clients: [...roster.children].map(readValues),
     });
   });
   stop.addEventListener("click", () => action("stop", {}));
+  addSim.addEventListener("click", () => action("client", {}));
   window.addEventListener("DOMContentLoaded", poll);
   window.addEventListener("hashchange", poll);
   setInterval(poll, 500);

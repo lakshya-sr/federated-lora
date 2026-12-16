@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import socket
@@ -13,8 +14,9 @@ from fedlora import fixture
 from fedlora.dolly import load_dolly, prepare_dolly
 from fedlora.live import LiveSettings, Pending
 from fedlora.simulation import Job, RunConfig
+from fedlora.distributed.client import fetch_server_dataset
 from fedlora.distributed.data import read_local_examples, split_for_devices
-from fedlora.distributed.server import Mailbox, TCPServer
+from fedlora.distributed.server import DatasetStore, Mailbox, TCPServer
 from fedlora.distributed.protocol import TOKEN_ENV, Packet, RequestError, pack_adapter, read_packet, send_packet, socket_request
 
 
@@ -80,6 +82,70 @@ class SocketTransportTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 service.join()
+
+    def test_dataset_store_serves_chunks_before_registration(self):
+        content = b"x" * (96 * 1024 + 50)
+        with tempfile.TemporaryDirectory() as directory:
+            shards = Path(directory)
+            (shards / "client-001.jsonl").write_bytes(content)
+            mailbox = Mailbox(
+                {"model": "tinystories"}, RunConfig(outages="none"), LiveSettings(5), 10, lambda event: None,
+                requires_local_data=True, dynamic=True, datasets=DatasetStore(shards),
+            )
+            with TCPServer(("127.0.0.1", 0), mailbox, "") as server:
+                service = Thread(target=server.serve_forever)
+                service.start()
+                try:
+                    address = server.server_address
+                    hello = socket_request(address, Packet({"kind": "hello"})).fields
+                    self.assertTrue(hello["dataset"])
+                    self.assertEqual(hello["options"]["model"], "tinystories")
+                    identity = {"device": "phone", "session": "a" * 32}
+                    started = socket_request(address, Packet({"kind": "dataset-start", **identity})).fields
+                    self.assertEqual(started["bytes"], len(content))
+                    chunks = []
+                    offset = 0
+                    while offset < len(content):
+                        reply = socket_request(
+                            address,
+                            Packet({"kind": "dataset-chunk", **identity, "shard": started["shard"], "offset": offset}),
+                        ).fields
+                        chunk = base64.b64decode(reply["data"])
+                        self.assertEqual(reply["next"], offset + len(chunk))
+                        chunks.append(chunk)
+                        offset = reply["next"]
+                    self.assertEqual(b"".join(chunks), content)
+                finally:
+                    server.shutdown()
+                    service.join()
+
+    def test_client_downloads_a_dataset_shard(self):
+        rows = [
+            {"instruction": f"Question {index}", "context": "", "response": "An answer.",
+             "category": "general_qa"}
+            for index in range(3)
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            shards = Path(directory)
+            (shards / "client-001.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8",
+            )
+            mailbox = Mailbox(
+                {"model": "tinystories"}, RunConfig(outages="none"), LiveSettings(5), 10, lambda event: None,
+                requires_local_data=True, dynamic=True, datasets=DatasetStore(shards),
+            )
+            with TCPServer(("127.0.0.1", 0), mailbox, "") as server:
+                service = Thread(target=server.serve_forever)
+                service.start()
+                try:
+                    options, data = fetch_server_dataset(
+                        server.server_address, "phone", "b" * 32, reconnect_timeout=5, poll_interval=0.05,
+                    )
+                finally:
+                    server.shutdown()
+                    service.join()
+            self.assertEqual(options["model"], "tinystories")
+            self.assertEqual(len(data.rows), len(rows))
 
     def test_exported_training_shards_exclude_every_holdout(self):
         with tempfile.TemporaryDirectory() as directory:

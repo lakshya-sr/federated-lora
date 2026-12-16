@@ -8,13 +8,20 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from ..dolly import DollyData, _read, load_dolly
+from ..dolly import DollyData, _parse, _read, load_dolly
 
 
 def read_local_examples(path: Path, *, validation: bool = False) -> DollyData:
     rows, fingerprint = _read(path)
     if not rows:
         raise ValueError(f"no usable Dolly examples in {path}")
+    return DollyData(rows, tuple(range(len(rows))) if validation else (), (), fingerprint)
+
+
+def read_local_examples_bytes(raw: bytes, *, validation: bool = False, source: str = "the server dataset") -> DollyData:
+    rows, fingerprint = _parse(raw)
+    if not rows:
+        raise ValueError(f"no usable Dolly examples in {source}")
     return DollyData(rows, tuple(range(len(rows))) if validation else (), (), fingerprint)
 
 

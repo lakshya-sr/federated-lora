@@ -35,13 +35,16 @@ def main(argv: list[str] | None = None) -> None:
     superlink = _optional_command("flower-superlink")
     manager = RunManager(
         app, args.output.resolve(), flwr, superlink,
-        tcp_defaults={"mode": "remote", "port": args.port}, demo=args.demo,
+        tcp_defaults={"port": args.port}, demo=args.demo,
     )
     if flwr is None or superlink is None:
         print("Flower runtime not found; the TCP server view is still available.", flush=True)
     validation = manager.tcp_defaults.get("validation-file")
     if validation:
         print(f"Default validation JSONL: {validation}", flush=True)
+    dataset = manager.tcp_defaults.get("dataset-dir")
+    if dataset:
+        print(f"Default dataset directory: {dataset}", flush=True)
     if args.demo == "massive":
         print(
             f"Demo: Massive. TCP port {args.port} is prefilled for the TCP server view. "

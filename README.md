@@ -79,15 +79,34 @@ PYTHONPATH=scripts python -m fedlora.server --port 5100
 ```
 
 The command starts the console and prefills the port. Open
-[http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp), choose
-**Remote clients** for devices on other machines, configure the model, data, and
-expected clients, then click **Start server**. The listener starts at that
-point and binds to `0.0.0.0:5100`; remote devices connect to this machine's LAN
-address. When a prepared validation file exists, the dashboard prefills its path
-and the prepared LLaMA paths, so the default remote server can be started
-without changing fields. In this checkout the default validation file is
-`outputs/cold-start/shards/validation.jsonl`. Choose **Local clients** to have
-the dashboard launch a client roster on loopback instead.
+[http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp), configure
+the model and data, then click **Start server**. The server binds to
+`0.0.0.0:5100` and treats every connection the same. Local simulated clients in
+**Client roster** connect when training starts; network devices can join this
+machine's LAN address at any time while the server is running. New clients take
+part in later rounds or buffered dispatches. While the server is active,
+**Add simulated client** launches another local client into the same run using
+the default profile. Click **Stop server** to finish training and save the final
+artifacts.
+
+Each client can bring its own `--train-file`. If it connects without one, it
+requests a training shard from the server's dataset directory, which is served
+in order from the available `client-*.jsonl` files. A client that uses its
+configured **Jobs per client** stays connected and waits for the server to stop.
+The dashboard shows active client connections without requiring a preconfigured total.
+A network client with its own data uses:
+
+```sh
+python -m fedlora.distributed.client --host 192.168.1.20 --port 5100 \
+  --id phone --train-file client-001.jsonl --llama-bundle /path/to/bundle
+```
+
+If the server has a dataset directory, omit `--train-file` to request a shard.
+
+When prepared assets exist, the dashboard prefills the validation JSONL, its
+LLaMA source and bundle, and the client-shard directory. In this checkout the
+default validation file and dataset directory are
+`outputs/cold-start/shards/validation.jsonl` and `outputs/cold-start/shards`.
 
 Select the starting demo with `--demo`:
 
@@ -111,9 +130,8 @@ for model inputs and saved files.
 
 The server owns the model and aggregates client updates. The dashboard starts
 and configures it. Run the server command from the repository root; the only
-required option is the TCP port that remote clients will use. In **Remote
-clients** mode the training server binds to `0.0.0.0`, so allow that TCP port in
-the firewall.
+required option is the TCP port that clients will use. The training server binds
+to `0.0.0.0`, so allow that TCP port in the firewall.
 
 ### Server on Linux
 
@@ -149,10 +167,10 @@ python -m pip install -e './scripts[training,report]'
 python -m fedlora.server --port 5100
 ```
 
-Open [http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp).
-Choose **Remote clients** to accept device connections, configure the model and
-data in the dashboard, and click **Start server**. If the server uses UFW, allow
-the port with `sudo ufw allow 5100/tcp`.
+Open [http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp),
+configure the model and data, and click **Start server**. Local simulated
+clients and network devices connect to the same listener. If the server uses
+UFW, allow the port with `sudo ufw allow 5100/tcp`.
 
 ### Server on WSL
 

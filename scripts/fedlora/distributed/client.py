@@ -1,6 +1,8 @@
 """Join a federated TCP server and train on this device's local data."""
 
 import argparse
+import base64
+import binascii
 import json
 import random
 import socket
@@ -20,7 +22,7 @@ from ..demos.llama import MODEL as LLAMA_MODEL
 from ..local_cache import use_prepared_hf_cache
 from ..telemetry import EventSink, startup_stage
 from ..aggregation import METHODS
-from .data import read_local_examples
+from .data import read_local_examples, read_local_examples_bytes
 from .protocol import Packet, RequestError, pack_adapter, socket_request, unpack_adapter
 from .training import ClientStopped, local_job
 
@@ -35,6 +37,73 @@ def session_id(path: Path | None) -> str:
     except FileExistsError:
         value = path.read_text(encoding="ascii").strip()
     return value
+
+
+DATA_MODELS = {"tinystories", LLAMA_MODEL}
+
+
+def _request_with_retry(
+    address: tuple[str, int], fields: dict, *, reconnect_timeout: float, poll_interval: float,
+    stop: Event | None,
+) -> Packet:
+    deadline = monotonic() + reconnect_timeout
+    while True:
+        if stop is not None and stop.is_set():
+            raise ClientStopped
+        try:
+            return socket_request(address, Packet(fields), timeout=5)
+        except (OSError, EOFError):
+            if monotonic() >= deadline:
+                raise
+            if stop is not None:
+                if stop.wait(poll_interval):
+                    raise ClientStopped
+            else:
+                sleep(poll_interval)
+
+
+def fetch_server_dataset(
+    address: tuple[str, int], device: str, session: str, *, reconnect_timeout: float, poll_interval: float,
+    stop: Event | None = None,
+):
+    """Ask the server for options and, for data workloads without a local file, a training shard."""
+    hello = _request_with_retry(
+        address, {"kind": "hello"}, reconnect_timeout=reconnect_timeout, poll_interval=poll_interval, stop=stop,
+    ).fields
+    options = hello.get("options")
+    if not isinstance(options, dict):
+        raise RequestError("the server did not return its training options")
+    if options.get("model") not in DATA_MODELS:
+        return options, None
+    if not hello.get("dataset"):
+        raise RequestError("the server has no training shards; pass --train-file or set --dataset-dir on the server")
+    started = _request_with_retry(
+        address, {"kind": "dataset-start", "device": device, "session": session},
+        reconnect_timeout=reconnect_timeout, poll_interval=poll_interval, stop=stop,
+    ).fields
+    shard, size = started.get("shard"), started.get("bytes")
+    if not isinstance(shard, str) or type(size) is not int or size < 1:
+        raise RequestError("the server returned an invalid dataset assignment")
+    chunks = []
+    offset = 0
+    while offset < size:
+        reply = _request_with_retry(
+            address,
+            {"kind": "dataset-chunk", "device": device, "session": session, "shard": shard, "offset": offset},
+            reconnect_timeout=reconnect_timeout, poll_interval=poll_interval, stop=stop,
+        ).fields
+        encoded, next_offset = reply.get("data"), reply.get("next")
+        if not isinstance(encoded, str) or type(next_offset) is not int:
+            raise RequestError("the server returned an invalid dataset chunk")
+        try:
+            chunk = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise RequestError("the server returned invalid dataset bytes") from error
+        if next_offset <= offset or next_offset > size or len(chunk) != next_offset - offset:
+            raise RequestError("the server returned an unexpected dataset chunk length")
+        chunks.append(chunk)
+        offset = next_offset
+    return options, read_local_examples_bytes(b"".join(chunks), source=f"server shard {shard}")
 
 
 @dataclass(frozen=True)
@@ -189,7 +258,13 @@ def fit(
 
 
 def run(args: argparse.Namespace, *, emit: EventSink | None = None, stop: Event | None = None) -> None:
+    session = session_id(args.session_file)
     data = read_local_examples(args.train_file) if args.train_file else None
+    if data is None:
+        _, data = fetch_server_dataset(
+            (args.host, args.port), args.device_id, session,
+            reconnect_timeout=args.reconnect_timeout, poll_interval=args.poll_interval, stop=stop,
+        )
 
     def load_backend(options: dict) -> Backend:
         seed = options["seed"]
@@ -220,7 +295,7 @@ def run(args: argparse.Namespace, *, emit: EventSink | None = None, stop: Event 
 
     fit(
         Worker(
-            address=(args.host, args.port), device_id=args.device_id, session=session_id(args.session_file),
+            address=(args.host, args.port), device_id=args.device_id, session=session,
             rank=args.rank, steps=args.steps, precision=args.precision, delay_profile=args.delay_profile,
             seed=args.seed, reconnect_timeout=args.reconnect_timeout, poll_interval=args.poll_interval,
             reply_delay=args.reply_delay, dropout_rate=args.dropout_rate, leave_after=args.leave_after,
@@ -237,7 +312,7 @@ def main() -> None:
     parser.add_argument("--id", dest="device_id", default=socket.gethostname())
     parser.add_argument("--session-file", type=Path, help="retain a device session across a client restart")
     parser.add_argument("--llama-bundle", type=Path, help="local pretrained stories-llama bundle")
-    parser.add_argument("--train-file", type=Path, help="local Dolly-format JSONL for TinyStories")
+    parser.add_argument("--train-file", type=Path, help="local Dolly-format JSONL; omit it to request a training shard from the server")
     parser.add_argument("--examples", type=int, default=20, help="number of local examples for synthetic models")
     parser.add_argument("--rank", type=int, choices=(2, 4, 8, 16), default=8)
     parser.add_argument("--steps", type=int, default=4)
