@@ -9,6 +9,7 @@ Federated LoRA is in feature freeze. Current work focuses on bug fixes,
 usability, documentation, and release verification. See the
 [freeze status](STATE.md#feature-freeze) for verified workflows and open checks.
 For the complete conceptual and technical reference, see [PROJECT.md](PROJECT.md).
+For a judge-facing walkthrough, see [DEMO.md](DEMO.md).
 
 ## Quick start
 
