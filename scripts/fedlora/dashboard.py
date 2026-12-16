@@ -199,13 +199,16 @@ class Run:
 class RunManager:
     def __init__(
         self, app: Path, output: Path, flwr: str | None, superlink: str | None,
-        *, tcp_defaults: dict | None = None,
+        *, tcp_defaults: dict | None = None, demo: str | None = None,
     ):
+        if demo not in (None, "tinystories", "massive"):
+            raise ValueError("demo must be tinystories or massive")
         self.app = app
         self.output = output
         self.flwr = flwr
         self.superlink = superlink
         self.tcp_defaults = tcp_defaults or {}
+        self.demo = demo
         self.lock = Lock()
         self.run: Run | None = None
         self.runs: dict[str, Run] = {}
@@ -425,7 +428,12 @@ class RunManager:
 def handler_for(manager: RunManager):
     assets = chat_assets(STATIC / "index.html", STATIC / "styles.css")
     page, kind = assets["/"]
-    assets["/"] = (page.replace(b"<!-- LOCAL_TCP_PANEL -->", (STATIC / "local_tcp.html").read_bytes()), kind)
+    page = page.replace(b"<!-- LOCAL_TCP_PANEL -->", (STATIC / "local_tcp.html").read_bytes())
+    initial = {"tinystories": "local-tcp", "massive": "massive"}.get(manager.demo)
+    if initial:
+        script = f'<script>if (!location.hash) location.hash = "#{initial}";</script>'.encode()
+        page = page.replace(b"<!-- INITIAL_VIEW -->", script)
+    assets["/"] = (page, kind)
     for script in ("app.js", "charts.js", "local_tcp.js"):
         assets[f"/{script}"] = ((STATIC / script).read_bytes(), "text/javascript; charset=utf-8")
     massive_demo.add_assets(assets)

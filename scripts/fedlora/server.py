@@ -1,4 +1,4 @@
-"""Run the training console with a prefilled remote TCP server port."""
+"""Run the training console for a selected demo with a prefilled TCP port."""
 
 import argparse
 from pathlib import Path
@@ -16,7 +16,8 @@ def _optional_command(name: str) -> str | None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, required=True, help="fixed TCP port for the training server")
+    parser.add_argument("--port", type=int, required=True, help="fixed TCP port prefilled for the TCP server view")
+    parser.add_argument("--demo", choices=("tinystories", "massive"), default="tinystories", help="dashboard demo to open")
     parser.add_argument("--dashboard-port", type=int, default=8765, help="local dashboard HTTP port")
     parser.add_argument("--app-dir", type=Path, default=Path("scripts"))
     parser.add_argument("--output", type=Path, default=Path("outputs/dashboard"))
@@ -34,15 +35,22 @@ def main(argv: list[str] | None = None) -> None:
     superlink = _optional_command("flower-superlink")
     manager = RunManager(
         app, args.output.resolve(), flwr, superlink,
-        tcp_defaults={"mode": "remote", "port": args.port},
+        tcp_defaults={"mode": "remote", "port": args.port}, demo=args.demo,
     )
     if flwr is None or superlink is None:
         print("Flower runtime not found; the TCP server view is still available.", flush=True)
-    print(
-        f"TCP port {args.port} is prefilled. Open the TCP server view at "
-        f"http://127.0.0.1:{args.dashboard_port}/#local-tcp",
-        flush=True,
-    )
+    if args.demo == "massive":
+        print(
+            f"Demo: massive. TCP port {args.port} is prefilled for the TCP server view. "
+            f"Open http://127.0.0.1:{args.dashboard_port}/#massive",
+            flush=True,
+        )
+    else:
+        print(
+            f"Demo: tinystories. TCP port {args.port} is prefilled. "
+            f"Open http://127.0.0.1:{args.dashboard_port}/#local-tcp",
+            flush=True,
+        )
     serve_dashboard(manager, args.dashboard_port, cache)
 
 

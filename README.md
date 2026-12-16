@@ -84,6 +84,19 @@ point and binds to `0.0.0.0:5100`; remote devices connect to this machine's LAN
 address. Choose **Local clients** to have the dashboard launch a client roster
 on loopback instead.
 
+Select the starting demo with `--demo`:
+
+```sh
+PYTHONPATH=scripts python -m fedlora.server --port 5100 --demo tinystories
+PYTHONPATH=scripts python -m fedlora.server --port 5100 --demo massive
+```
+
+`tinystories` is the default and opens the TCP server view. `massive` opens
+the **MASSIVE intents** view with its own run controls. GPT-Neo remains
+available as a model inside the TinyStories views; `--demo` accepts only
+`tinystories` or `massive`. MASSIVE runs its own local TCP workers and still
+needs the training extras and cached model/data.
+
 The lower-level `fedlora.distributed.server` CLI remains available for scripted
 runs. See the [TCP dashboard guide](STATE.md#start-tcp-training-from-the-dashboard)
 for model inputs and saved files.
