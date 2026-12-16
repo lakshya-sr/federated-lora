@@ -41,13 +41,13 @@ def main(argv: list[str] | None = None) -> None:
         print("Flower runtime not found; the TCP server view is still available.", flush=True)
     if args.demo == "massive":
         print(
-            f"Demo: massive. TCP port {args.port} is prefilled for the TCP server view. "
+            f"Demo: Massive. TCP port {args.port} is prefilled for the TCP server view. "
             f"Open http://127.0.0.1:{args.dashboard_port}/#massive",
             flush=True,
         )
     else:
         print(
-            f"Demo: tinystories. TCP port {args.port} is prefilled. "
+            f"Demo: TinyStories LLaMA. TCP port {args.port} is prefilled. "
             f"Open http://127.0.0.1:{args.dashboard_port}/#local-tcp",
             flush=True,
         )

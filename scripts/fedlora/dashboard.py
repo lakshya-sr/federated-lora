@@ -43,7 +43,7 @@ MODELS = {
 DOLLY_MODELS = {"tinystories", "tinystories-2k", LLAMA_MODEL}
 LLAMA_FILES = ("base.json", "base_weights.npz", "config.json", "tokenizer.json")
 DEFAULTS = {
-    "model": "tinystories", "method": "compact", "transport-mode": "trace",
+    "model": LLAMA_MODEL, "method": "compact", "transport-mode": "trace",
     "outages": "correlated", "dropout-rate": 0.3, "ticks": 4, "seed": 17,
     "example-cap": 3000, "clip-norm": 0.5, "staleness-power": 1.0,
     "dataset-dir": "", "max-length": 128, "eval-max-examples": 24, "learning-rate": 0.005,
@@ -207,7 +207,7 @@ class RunManager:
         self.output = output
         self.flwr = flwr
         self.superlink = superlink
-        self.tcp_defaults = tcp_defaults or {}
+        self.tcp_defaults = prepared_llama_paths(app.parent) | (tcp_defaults or {})
         self.demo = demo
         self.lock = Lock()
         self.run: Run | None = None

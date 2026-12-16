@@ -15,7 +15,7 @@ methods, TinyStories and MASSIVE demos, browser controls, inference, reports,
 and packaging. Changes during the freeze are limited to fixes, usability,
 documentation, and verification. New capabilities stay in [TASKS.md](TASKS.md).
 
-The Flower and MASSIVE dashboards wait for a fresh run status after Start or
+The TinyStories LLaMA and Massive dashboards wait for a fresh run status after Start or
 Stop. MASSIVE clears connection errors after reconnecting. The TCP client UI
 can retry after an unresponsive request and keeps its last valid settings if
 a local path cannot be expanded. Chat reports interrupted streams and keeps
@@ -30,7 +30,7 @@ failed generations out of subsequent model context.
   and accepted stale replies. The browser started TinyStories 2K and LLaMA
   15M runs and confirmed their published checkpoints.
   [Trace comparison](outputs/feature-freeze/flower-auto/results.json) · [Live browser check](outputs/feature-freeze/flower-live/browser-check.json) · [TinyStories 2K check](outputs/feature-freeze/tinystories-2k/browser-check.json) · [LLaMA check](outputs/feature-freeze/llama/browser-check.json)
-- The MASSIVE dashboard recovered from a simulated disconnect, stopped an
+- The Massive dashboard recovered from a simulated disconnect, stopped an
   active run, and completed a fresh run with 2,974 official test examples,
   three local controls, and side-by-side predictions. The browser also
   streamed and stopped Chat generation and confirmed a real LLaMA upload
@@ -71,14 +71,14 @@ The pinned Flower submodule is `4f9be0f` and the package uses Flower 1.43.0. The
 - **Dashboard model selection.** A five-client TinyStories LLaMA 15M run launched from the overview with FedIT completed one round and published adapter version 1 in NPZ and GGUF. A five-client TinyStories 2K run launched with FlexLoRA saved its NPZ checkpoint and displayed validation. [LLaMA browser check](outputs/stability/dashboard-models/browser-check.json) · [TinyStories 2K browser check](outputs/stability/dashboard-models/tinystories-2k/browser-check.json)
 - **Training graphs.** TinyStories completed a two-round Flower run, and MASSIVE completed a one-round TCP run. The browser checks verified validation curves, progress from client events, metric and device filters, keyboard inspection, and the narrow-screen layout. [TinyStories browser check](outputs/stability/training-dashboards/tinystories-browser-check.json) · [MASSIVE browser check](outputs/stability/training-dashboards/massive-browser-check.json)
 - **Flower Auto.** Real five-node trace runs matched explicit FedIT and FlexLoRA controls on final fixture error, accepted cohorts, and uploaded bytes. The live dashboard run on the synthetic GPT-Neo workload committed first with Dense SVD and then twice with Compact SVD. The two later commits accepted stale replies with the existing discounts. [Fixture results](outputs/flower-auto/results.json) · [Dashboard verification](outputs/flower-auto/browser/browser-check.json)
-- **MASSIVE dashboard.** Headless Chrome stopped an active run, then completed a three-client, one-round run from cached assets. The server saved adapter version 1, the exported results covered all 2,974 official test examples and three local-only controls, and the browser displayed baseline and shared-adapter predictions. The built Python wheel includes the dedicated dashboard assets. [Results](outputs/stability/massive-dashboard-update/results.json) · [Events](outputs/stability/massive-dashboard-update/events.jsonl)
+- **Massive dashboard.** Headless Chrome stopped an active run, then completed a three-client, one-round run from cached assets. The server saved adapter version 1, the exported results covered all 2,974 official test examples and three local-only controls, and the browser displayed baseline and shared-adapter predictions. The built Python wheel includes the dedicated dashboard assets. [Results](outputs/stability/massive-dashboard-update/results.json) · [Events](outputs/stability/massive-dashboard-update/events.jsonl)
 - **Pretrained LLaMA clients.** The FP32 `stories-llama` profile trains Q and V LoRA factors on a frozen pretrained TinyStories LLaMA 15M. TCP and Flower publish NPZ and GGUF adapters directly from NumPy. The two-client TCP benchmark on an Intel Core i3-3217U used a prepared base bundle, two rank-8 clients, two local steps, and two FedIT rounds. Median time to the final adapter fell from 20.41 s with a converter subprocess per version to 9.97 s with a shared process and 4.95 s with the direct writer. The final GGUF write took 17 ms from aggregation start. Both adapter versions matched the reference byte for byte and loaded in llama.cpp. [Direct exporter benchmark](outputs/application-profile/DIRECT_GGUF.md)
 - **LLaMA TCP client profile.** In three loopback runs with the same rank-8, two-step workload, median launch to first acknowledged upload was 2.46 s across six client processes. CLI imports and Dolly shard parsing took about 1.00 s combined. The isolated two-step job took 0.514 s, with about 56% in the transformer and 41% in vocabulary projection, softmax, and loss. Loopback upload RPCs took 2–3 ms. Median client peak RSS was 155 MiB. [Client profile and samples](outputs/client-profile/README.md)
 - **TinyStories GPT-Neo demo performance.** The demo uses supervised-token vocabulary projection, bounded length-aware evaluation batches, and client model reuse with a fresh optimizer per job. Optional diagnostics run off the publish path, and compact aggregation uses dense SVD when the reduced core reaches the layer size. On the measured x86-64 CPU, rank-2 warm job median fell from 1.02 s to 0.46 s, full holdout evaluation from 359 s to 207 s, and the two-client TCP run from 55.5 s to 37.8 s. Both TCP runs accepted all six updates. [Baseline](outputs/performance-profile/PERFORMANCE_PLAN.md) · [Stage comparison](outputs/tinystories-performance/stage-comparison.json) · [Optimized TCP trace](outputs/tinystories-performance/tcp-timeline.json)
 - **TinyStories GPT-Neo cold start.** TCP and Flower dispatch version 0 as soon as its adapter is ready and evaluate it during finalization. On the x86-64 CPU, median time to first commit fell from 24.2 s to 23.1 s on TCP and from 61.8 s to 51.1 s in Flower trace. Server peak RSS rose from 557 to 558 MiB and 798 to 806 MiB, respectively. The paired runs had identical sampled validation metrics, accepted updates, and checkpoint arrays. Warm latency and time to final validation increased. A separate Flower live run committed all 15 replies and saved version 5. [Cold-start benchmark](outputs/cold-start/README.md)
 - **Research results.** In the matched FP32 Dolly study, fixed-rank FedIT had the lowest final perplexity among federated methods. Under wide ranks, compact SVD's global perplexity rose 2.7% against its flat-rank run, compared with 53.9% for padded factor averaging. In the three-seed MASSIVE comparison, accuracy rose from 64.35% to 68.24% and the shared adapter beat local-only models on unseen intents in all nine device–seed comparisons. [Dolly results](outputs/matched-fp32/results.md), [MASSIVE results](#bert-tiny-on-amazon-massive)
 - **Aggregation benchmark.** A three-seed, eight-tick fixture run covered all seven methods across seven shared conditions, including mixed ranks for the five methods that support them, and wrote five charts, [the report](outputs/aggregation-benchmark/results.md), and raw run rows. [Summary metrics](outputs/aggregation-benchmark/summary.json)
-- **Dashboard-controlled TCP server.** `python -m fedlora.server --port 5100` opened the console in remote-client mode and accepted a separate client on the prescribed port, completing version 1. The same view ran in a NumPy-only environment without the Flower runtime; local roster mode retained its existing browser and regression checks. `--demo tinystories` and `--demo massive` opened the matching dashboard view. [Browser check](outputs/remote-tcp-dashboard/browser-check.json) · [Demo check](outputs/remote-tcp-dashboard/demo-check.json)
+- **Dashboard-controlled TCP server.** `python -m fedlora.server --port 5100` opened the console in remote-client mode and accepted a separate client on the prescribed port, completing version 1. The same view ran with the fixture in a NumPy-only environment without the Flower runtime; local roster mode retained its existing browser and regression checks. `--demo tinystories` and `--demo massive` opened the matching dashboard view. The browser check confirmed the **TinyStories LLaMA** and **Massive** labels, with `stories-llama` as the default overview and TCP model and LLaMA paths prefilled. [Browser check](outputs/remote-tcp-dashboard/browser-check.json) · [Demo check](outputs/remote-tcp-dashboard/demo-check.json) · [Default model check](outputs/remote-tcp-dashboard/default-model-check.json)
 - **Client web UI.** The local browser panel configures, starts, and stops the TCP client and shows optimizer progress and acknowledged uploads. Desktop and mobile-size Chromium checks covered a real LLaMA upload and stopping a reconnect attempt. The previous 56.10 MiB Linux ARM64 build completed a rank-8 FP32 step at context 16 in emulated Debian 13. The server accepted the 216 KiB upload and published version 1 in NPZ and GGUF. [Client controls](#control-a-client-in-the-browser) · [ARM64 verification](outputs/client-web-verification/arm-verified/client-status.json)
 - **Android deployment.** The project targets the `stories-llama` TCP client from source in native Termux. The remaining dependencies to verify are the Termux Python version and a Bionic-compatible Tokenizers build. A physical-phone upload is pending. An x86-64 Linux source run verified the NumPy fixture and a real rank-8, context-16 LLaMA upload through the web UI. The server published version 1 in NPZ and GGUF. [Native Termux setup](#run-the-arm64-client-on-android-with-termux) · [Source run](outputs/client-web-verification/native-source-check/llama-client-status.json)
 - **Generated evidence.** `outputs/` holds local caches, benchmark traces, checkpoints, verification records, and the feature-freeze Linux x86-64 executable. Git ignores this directory. Desktop and Linux packaging recipes can regenerate builds.
@@ -135,7 +135,7 @@ git submodule update --init flower
 #### Automatic aggregation in Flower
 
 Set `method="auto"` in Flower's run configuration or choose **Auto** under
-**Next run → Aggregation** on the overview. For a five-client
+**Next run → Aggregation** in the TinyStories LLaMA dashboard. For a five-client
 fixture run in trace mode, use:
 
 ```sh
@@ -167,18 +167,19 @@ python -m fedlora.dashboard
 ```
 
 Open [the local training console](http://127.0.0.1:8765). The **Next run** controls
-set the model, aggregation method, and execution mode directly on the overview.
-The model menu includes pretrained TinyStories GPT-Neo 3.75M, TinyStories 2K,
-TinyStories LLaMA 15M, and both smoke-test models. The console preselects the
-first prepared Dolly split under `outputs/`. Use **Advanced settings** to change
-the split, precision, sequence length, or device profiles. **Start run** launches
-the five local Flower clients. **Stop run** ends the current Flower run.
+set the model, aggregation method, and execution mode directly in TinyStories LLaMA.
+The default model is **TinyStories LLaMA 15M**. The model menu also includes
+pretrained TinyStories GPT-Neo 3.75M, TinyStories 2K, and both smoke-test
+models. The console preselects the first prepared Dolly split under `outputs/`.
+Use **Advanced settings** to change the split, precision, sequence length, or
+device profiles. **Start run** launches the five local Flower clients.
+**Stop run** ends the current Flower run.
 
-For LLaMA 15M, choose FP32 and provide the pretrained source directory and
-exported bundle in **Advanced settings**. The dashboard can prefill these paths
-when it finds sibling `hf/` and `bundle/` directories under one output folder.
-It publishes each run's adapters in its own `adapters/` directory, shown in
-the aggregation panel. See the [bundle preparation guide](#pretrained-tinystories-llama-on-lightweight-clients).
+TinyStories LLaMA 15M uses FP32. The dashboard prefills the pretrained source
+and exported bundle when it finds sibling `hf/` and `bundle/` directories under
+one output folder. It publishes each run's adapters in its own `adapters/`
+directory, shown in the aggregation panel. See the
+[bundle preparation guide](#pretrained-tinystories-llama-on-lightweight-clients).
 
 The **Fixture smoke test** preset selects the bundled NumPy task and seeded
 outage settings. Choose an execution mode under **Next run**.
@@ -228,19 +229,21 @@ clients** on port 5100. Open
 [http://127.0.0.1:8765/#local-tcp](http://127.0.0.1:8765/#local-tcp), configure
 the model, validation data, aggregation method, expected client count, and
 LLaMA paths, then click **Start server**. Remote devices connect to the server's
-LAN address on the configured port. The command needs only the NumPy fixture
-dependencies for TCP training; Flower runs require the project's Flower runtime.
-Use `--dashboard-port` if port 8765 is occupied.
+LAN address on the configured port. The console and TCP server start with only
+the base Python and NumPy dependencies; the fixture runs in that environment.
+Flower runs require the Flower runtime, and TinyStories LLaMA needs its
+tokenizer and model assets. Use `--dashboard-port` if port 8765 is occupied.
 
-Pass `--demo massive` to open the **MASSIVE intents** view instead. The default
-`--demo tinystories` opens the TCP server view. GPT-Neo remains a model option
-inside the TinyStories views; it is not a `--demo` value.
+Pass `--demo massive` to open the **Massive** dashboard instead. The default
+`--demo tinystories` opens the **TinyStories LLaMA** TCP server view with
+TinyStories LLaMA 15M as the default model. GPT-Neo remains a model option
+inside the TinyStories LLaMA view; it is not a `--demo` value.
 
 The **Client mode** selector also retains **Local clients** mode. The default
-local configuration starts the NumPy fixture with three clients and two jobs per
-client, binding the server to loopback. Add or remove clients in **Client
-roster** and edit their IDs, ranks, steps, precision, reply delays, and upload
-dropout. FedIT and FFA-LoRA use rank 8 for every client. Under **Advanced server
+model is TinyStories LLaMA 15M; **Linear LoRA fixture** remains available for
+fast download-free runs. Add or remove local clients in **Client roster** and
+edit their IDs, ranks, steps, precision, reply delays, and upload dropout.
+FedIT and FFA-LoRA use rank 8 for every client. Under **Advanced server
 settings**, port `0` lets the OS choose a free loopback port in local mode.
 
 For pretrained TinyStories, enter a validation JSONL on the server machine. For
@@ -558,7 +561,7 @@ python -m fedlora.demos.massive --clients 3 --rounds 6 --method compact
 ```
 
 For the dashboard, run `python -m fedlora.dashboard --port 8771`, then open
-[MASSIVE intents](http://127.0.0.1:8771/#massive). Choose 3–5 devices, the
+[Massive](http://127.0.0.1:8771/#massive). Choose 3–5 devices, the
 number of training jobs per device, an aggregation method, and optional upload
 dropout. The dashboard shows each device's domains and local steps, aggregation,
 evaluation by adapter version, and side-by-side intent predictions. MASSIVE

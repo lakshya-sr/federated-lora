@@ -34,18 +34,19 @@ python -m pip install -e ./scripts
 python -m fedlora.dashboard
 ```
 
-In the [training console](http://127.0.0.1:8765), go to **Run settings**, select
-**Fixture smoke test**, then click **Start run**. The dashboard starts
+In the [training console](http://127.0.0.1:8765), the default model is
+**TinyStories LLaMA · 15M**. For a download-free check, go to **Run settings**,
+select **Fixture smoke test**, then click **Start run**. The dashboard starts
 its five local Flower clients. Chat and training launched from the console reuse
 the prepared cache in `outputs/hf-cache` when `HF_HOME` is unset. For a pinned
 Linux x86-64 environment, follow the
 [CPU setup guide](AGENTS.md#reproduce-the-cpu-demo-environment).
 
-Both the training overview and MASSIVE show validation by adapter version
+Both the TinyStories LLaMA and Massive dashboards show validation by adapter version
 and client steps, uploads, and upload volume over time. Use the chart
 selectors to choose a metric or inspect one device.
 
-Use **Next run** on the overview to select the model, aggregation method,
+Use **Next run** on the TinyStories LLaMA dashboard to select the model, aggregation method,
 and execution mode. **Seeded trace** applies reproducible delays and dropped
 uploads to real client training. **Live arrivals** processes replies as they
 arrive, so faster clients can continue while slower clients train. **Auto**
@@ -63,14 +64,15 @@ python -m fedlora.demos.massive --clients 3 --rounds 1
 ```
 
 The first run downloads the model and English dataset. For the browser
-version, start the dashboard and open [MASSIVE intents](http://127.0.0.1:8765/#massive).
+version, start the dashboard and open [Massive](http://127.0.0.1:8765/#massive).
 See the [MASSIVE guide](STATE.md#massive-intent-classification-with-bert-tiny)
 for saved adapters, results, and offline runs.
 
 ## Run TCP training
 
-Start the dashboard-controlled server with one port. The command works with the
-fixture when only NumPy is installed:
+Start the dashboard-controlled server with one port. The command opens with
+TinyStories LLaMA 15M selected; for the NumPy-only fixture, choose **Linear LoRA
+fixture** in the model menu:
 
 ```sh
 PYTHONPATH=scripts python -m fedlora.server --port 5100
@@ -91,11 +93,12 @@ PYTHONPATH=scripts python -m fedlora.server --port 5100 --demo tinystories
 PYTHONPATH=scripts python -m fedlora.server --port 5100 --demo massive
 ```
 
-`tinystories` is the default and opens the TCP server view. `massive` opens
-the **MASSIVE intents** view with its own run controls. GPT-Neo remains
-available as a model inside the TinyStories views; `--demo` accepts only
-`tinystories` or `massive`. MASSIVE runs its own local TCP workers and still
-needs the training extras and cached model/data.
+`tinystories` is the default and opens the **TinyStories LLaMA** TCP server
+view with **TinyStories LLaMA · 15M** as the default model. `massive` opens the
+**Massive** dashboard with its own run controls. GPT-Neo remains available as a
+model inside the TinyStories LLaMA view; `--demo` accepts only `tinystories` or
+`massive`. The Massive demo runs its own local TCP workers and still needs the
+training extras and cached model/data.
 
 The lower-level `fedlora.distributed.server` CLI remains available for scripted
 runs. See the [TCP dashboard guide](STATE.md#start-tcp-training-from-the-dashboard)
@@ -127,8 +130,8 @@ python -m pip install --upgrade pip
 ```
 
 Continue only if `python3 --version` reports 3.11–3.13; install a supported
-Python first if it does not. For a fixture server, install only NumPy and start
-the dashboard-controlled server:
+Python first if it does not. For a fixture server, install only NumPy, start the
+dashboard-controlled server, and select **Linear LoRA fixture** as the model:
 
 ```sh
 python -m pip install 'numpy>=2.0.2,<3'
@@ -171,7 +174,9 @@ python3 -m venv .venv
 python -m pip install --upgrade pip
 ```
 
-Continue only if the Python version is 3.11–3.13. For a fixture server:
+Continue only if the Python version is 3.11–3.13. For a fixture server, install
+NumPy, start the dashboard-controlled server, and select **Linear LoRA fixture**
+as the model:
 
 ```sh
 python -m pip install 'numpy>=2.0.2,<3'

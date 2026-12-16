@@ -26,7 +26,7 @@ API = "/api/local-tcp/"
 EVENTS = "events.jsonl"
 CONFIG = "config.json"
 SERVER_DEFAULTS = {
-    "model": "fixture", "method": "compact", "port": 0, "ticks": 2, "seed": 17,
+    "model": LLAMA_MODEL, "method": "compact", "port": 0, "ticks": 2, "seed": 17,
     "buffer-size": 3, "buffer-wait": 0.75, "reply-timeout": 120, "max-length": 64,
     "eval-max-examples": 24, "learning-rate": 0.005, "validation-file": "",
     "llama-source": "", "llama-bundle": "", "client-count": 1,

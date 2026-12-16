@@ -18,6 +18,7 @@ class ServerEntryPointTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch("fedlora.server.serve_dashboard") as serve, \
                 patch("fedlora.server._optional_command", return_value=None), \
+                patch("fedlora.dashboard.prepared_llama_paths", return_value={}), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             main([
                 "--port", "5123", "--dashboard-port", "8766",
@@ -36,6 +37,7 @@ class ServerEntryPointTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch("fedlora.server.serve_dashboard") as serve, \
                 patch("fedlora.server._optional_command", return_value=None), \
+                patch("fedlora.dashboard.prepared_llama_paths", return_value={}), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             main([
                 "--port", "5123", "--demo", "massive",

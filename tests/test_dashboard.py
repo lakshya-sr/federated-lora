@@ -49,6 +49,9 @@ class DashboardTests(unittest.TestCase):
                         page = response.read()
                     self.assertIn(b'href="#massive"', page)
                     self.assertIn(b'src="/massive.js"', page)
+                    self.assertIn(b'>TinyStories LLaMA</a>', page)
+                    self.assertIn(b'>Massive</a>', page)
+                    self.assertNotIn(b'MASSIVE intents', page)
                     self.assertIn(b'src="/charts.js"', page)
                     self.assertIn(b'id="quick-method"', page)
                     self.assertIn(b'id="quick-model"', page)
@@ -101,7 +104,7 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Seeded outages"):
             validate_settings({"transport-mode": "live", "outages": "bursty"}, root)
 
-    def test_dashboard_defaults_to_full_tinystories_with_a_prepared_split(self):
+    def test_dashboard_defaults_to_tinystories_llama_with_prepared_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with self.assertRaisesRegex(ValueError, "prepared Dolly split"):
@@ -110,13 +113,23 @@ class DashboardTests(unittest.TestCase):
             split.mkdir(parents=True)
             for name in ("dataset.jsonl", "splits.json"):
                 (split / name).touch()
+            source, bundle = (root / "outputs" / "llama" / name for name in ("hf", "bundle"))
+            source.mkdir(parents=True)
+            bundle.mkdir()
+            (source / "model.safetensors").touch()
+            for name in ("base.json", "base_weights.npz", "config.json", "tokenizer.json"):
+                (bundle / name).touch()
             settings = validate_settings({}, root)
-            self.assertEqual(settings["model"], "tinystories")
+            self.assertEqual(settings["model"], "stories-llama")
             self.assertEqual(settings["dataset-dir"], str(split))
             self.assertEqual(settings["max-length"], 128)
+            self.assertEqual(settings["llama-source"], str(source))
+            self.assertEqual(settings["llama-bundle"], str(bundle))
             config = root / "run.toml"
             write_run_config(config, settings, root / "events.jsonl")
-            self.assertTrue(tomllib.loads(config.read_text())["tinystories-demo"])
+            values = tomllib.loads(config.read_text())
+            self.assertNotIn("tinystories-demo", values)
+            self.assertEqual(values["llama-adapters"], str(root / "adapters"))
 
     def test_dashboard_sends_selected_tinystories_profile_and_method_to_flower(self):
         with tempfile.TemporaryDirectory() as directory:

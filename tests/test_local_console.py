@@ -19,11 +19,11 @@ from fedlora.distributed.local_console import validate
 class LocalConsoleTests(unittest.TestCase):
     def test_validates_unique_clients_and_normalizes_fixed_ranks(self):
         root = Path.cwd()
-        config = validate({"server": {"method": "fedit"}, "clients": [{"rank": 4}, {"rank": 16}]}, root)
+        config = validate({"server": {"model": "fixture", "method": "fedit"}, "clients": [{"rank": 4}, {"rank": 16}]}, root)
         self.assertEqual([client["rank"] for client in config["clients"]], [8, 8])
         for payload, message in (
-            ({"clients": [{"id": "same"}, {"id": "same"}]}, "appears more than once"),
-            ({"clients": [{"steps": False}]}, "Steps"),
+            ({"server": {"model": "fixture"}, "clients": [{"id": "same"}, {"id": "same"}]}, "appears more than once"),
+            ({"server": {"model": "fixture"}, "clients": [{"steps": False}]}, "Steps"),
             ({"server": {"model": "fixture"}, "clients": [{"precision": "nf4"}]}, "fp32"),
             ({"server": {"model": "tinystories", "validation-file": "missing.jsonl"}}, "existing file"),
         ):
@@ -33,7 +33,9 @@ class LocalConsoleTests(unittest.TestCase):
     def test_validates_remote_mode_and_option_defaults(self):
         root = Path.cwd()
         config = validate({
-            "mode": "remote", "server": {"port": 5123, "client-count": 2}, "clients": [],
+            "mode": "remote",
+            "server": {"model": "fixture", "port": 5123, "client-count": 2},
+            "clients": [],
         }, root)
         self.assertEqual(config["mode"], "remote")
         self.assertEqual(config["clients"], [])
@@ -48,6 +50,7 @@ class LocalConsoleTests(unittest.TestCase):
             validate({"mode": "other", "server": {}, "clients": []}, root)
 
         from fedlora.distributed.local_console import options
+        self.assertEqual(options()["server"]["model"], "stories-llama")
         configured = options({"mode": "remote", "port": 5123})
         self.assertEqual(configured["mode"], "remote")
         self.assertEqual(configured["server"]["port"], 5123)
@@ -79,7 +82,7 @@ class LocalConsoleTests(unittest.TestCase):
 
                     clients = [{"id": f"worker-{rank}", "rank": rank, "steps": steps}
                                for rank, steps in ((2, 1), (8, 3), (16, 2))]
-                    status, _ = api("/api/local-tcp/run", {"server": {"ticks": 1}, "clients": clients})
+                    status, _ = api("/api/local-tcp/run", {"server": {"model": "fixture", "ticks": 1}, "clients": clients})
                     self.assertEqual(status, 202)
                     deadline = monotonic() + 25
                     while monotonic() < deadline:
@@ -124,6 +127,7 @@ class LocalConsoleTests(unittest.TestCase):
                 try:
                     _, defaults = api("/api/local-tcp/options")
                     self.assertEqual(defaults["mode"], "remote")
+                    self.assertEqual(defaults["server"]["model"], "stories-llama")
                     self.assertEqual(defaults["server"]["port"], port)
                     status, _ = api("/api/local-tcp/run", {
                         "mode": "remote",
