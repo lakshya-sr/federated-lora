@@ -39,6 +39,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     if flwr is None or superlink is None:
         print("Flower runtime not found; the TCP server view is still available.", flush=True)
+    validation = manager.tcp_defaults.get("validation-file")
+    if validation:
+        print(f"Default validation JSONL: {validation}", flush=True)
     if args.demo == "massive":
         print(
             f"Demo: Massive. TCP port {args.port} is prefilled for the TCP server view. "

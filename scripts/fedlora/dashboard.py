@@ -89,6 +89,14 @@ def prepared_llama_paths(root: Path) -> dict[str, str]:
     return {}
 
 
+def prepared_validation_file(root: Path) -> str:
+    """Return the first prepared Dolly validation JSONL, relative to the repository root."""
+    for path in sorted((root / "outputs").glob("**/validation.jsonl")):
+        if path.is_file():
+            return str(path.relative_to(root))
+    return ""
+
+
 def validate_settings(request: dict, root: Path) -> dict:
     if not isinstance(request, dict) or request.keys() - DEFAULTS.keys():
         raise ValueError("Send a JSON object containing supported training settings.")
@@ -207,7 +215,11 @@ class RunManager:
         self.output = output
         self.flwr = flwr
         self.superlink = superlink
-        self.tcp_defaults = prepared_llama_paths(app.parent) | (tcp_defaults or {})
+        detected = prepared_llama_paths(app.parent)
+        validation = prepared_validation_file(app.parent)
+        if validation:
+            detected["validation-file"] = validation
+        self.tcp_defaults = detected | (tcp_defaults or {})
         self.demo = demo
         self.lock = Lock()
         self.run: Run | None = None

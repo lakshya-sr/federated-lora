@@ -83,8 +83,11 @@ The command starts the console and prefills the port. Open
 **Remote clients** for devices on other machines, configure the model, data, and
 expected clients, then click **Start server**. The listener starts at that
 point and binds to `0.0.0.0:5100`; remote devices connect to this machine's LAN
-address. Choose **Local clients** to have the dashboard launch a client roster
-on loopback instead.
+address. When a prepared validation file exists, the dashboard prefills its path
+and the prepared LLaMA paths, so the default remote server can be started
+without changing fields. In this checkout the default validation file is
+`outputs/cold-start/shards/validation.jsonl`. Choose **Local clients** to have
+the dashboard launch a client roster on loopback instead.
 
 Select the starting demo with `--demo`:
 
